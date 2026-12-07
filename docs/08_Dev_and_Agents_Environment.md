@@ -12,7 +12,7 @@ OAuth/Gmail requires it, CodeRabbit.
 
 ## Agent setup
 
-The repository already has `.agents/rules/rules_of_code.md` and a root `skills/` catalog. Use those as the current code-writing and task-specific procedure references; do not create a second competing skill directory under `.agents/`.
+The repository already has `AGENTS.md` and the `.agents/skills/` catalog. Use those as the current code-writing and task-specific procedure references; keep task-specific skills in that catalog.
 
 Future agent work should keep guidance organized as:
 
@@ -82,3 +82,4 @@ file is not enough.
 Agents may implement code, tests, docs and migrations on branches. They
 may not destroy production data, rotate credentials, bypass CI, merge
 their own PR or delete historical branches without human verification.
+

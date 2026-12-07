@@ -8,7 +8,7 @@
 4. `docs/15_Repository_Audit.md` for what is actually implemented and the evidence limits.
 5. `docs/16_Engineering_Backlog.md` for ordered work and acceptance criteria.
 6. `skills/README.md` and the relevant skill(s) for the task.
-7. `.agents/rules/rules_of_code.md` plus any applicable `AGENTS.md` in the directory being changed. The frontend has `frontend/AGENTS.md`; read it before Next.js changes.
+7. the root `AGENTS.md` plus any applicable nested `AGENTS.md` in the directory being changed. The frontend has `frontend/AGENTS.md`; read it before Next.js changes.
 
 Historical planning snapshots are available in Git history. Do not treat proposed endpoints in `docs/03_API_Endpoints.md` or candidate schemas in `docs/04_Schemas.md` as implemented contracts.
 
@@ -19,7 +19,7 @@ Historical planning snapshots are available in Git history. Do not treat propose
 | What should PodFlow become? | `docs/00_PodFlow_V2_Master_Specification.md`, with detail in `docs/01_PRD.md` through `docs/14_Marketing_Landing_Page_UI_UX_Spec.md`. |
 | What exists now? | `docs/15_Repository_Audit.md`, then verify against current code and commands. |
 | What should happen next? | `docs/16_Engineering_Backlog.md`; update it when a dependency or priority changes. |
-| How should an agent work? | This guide, root `skills/README.md`, the focused skill, repository rules, and applicable `AGENTS.md`. |
+| How should an agent work? | This guide, `.agents/skills/README.md`, the focused skill, repository rules, and applicable `AGENTS.md`. |
 | What is the API/schema contract today? | Current FastAPI OpenAPI output and migrations are authoritative for implemented surfaces. Planning docs become binding only after the relevant contract is approved and implemented. |
 
 ## Baseline implementation map
@@ -47,3 +47,4 @@ From `backend/`: `uv sync --all-extras --locked`, `uv run ruff check .`, `uv run
 From `frontend/`: `bun install --frozen-lockfile`, `bun run lint`, `bun run typecheck`, `bun run build`, then `bun run test:e2e`. Playwright's Edge alternative is `$env:PW_CHANNEL="msedge"; bun run test:e2e` on Windows. Production build should set `NEXT_PUBLIC_SITE_URL` to the canonical origin.
 
 The audit records that this Windows setup could not load the psycopg native binary for pytest, while the frontend Playwright suite passed with installed Edge. Re-check the environment before assuming those local limitations persist.
+
