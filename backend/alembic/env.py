@@ -1,8 +1,8 @@
 import asyncio
 from logging.config import fileConfig
 
-from sqlalchemy import pool
-from sqlalchemy.engine import Connection, make_url
+from sqlalchemy import pool, text
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
@@ -36,7 +36,6 @@ db_url = alembic_settings.database_dsn
 if db_url.startswith("postgresql://"):
     db_url = db_url.replace("postgresql://", "postgresql+psycopg://")
 config.set_main_option("sqlalchemy.url", db_url)
-config.attributes["podflow_runtime_login"] = make_url(settings.database_dsn).username
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -80,6 +79,20 @@ async def run_async_migrations() -> None:
     and associate a connection with the context.
 
     """
+
+    # Supabase's session pooler appends a project identifier to the wire
+    # username. Resolve the actual PostgreSQL login instead of using that value.
+    runtime_url = settings.database_dsn.replace("postgresql://", "postgresql+psycopg://", 1)
+    runtime_engine = async_engine_from_config(
+        {"sqlalchemy.url": runtime_url}, prefix="sqlalchemy.", poolclass=pool.NullPool
+    )
+    try:
+        async with runtime_engine.connect() as runtime_connection:
+            config.attributes["podflow_runtime_login"] = await runtime_connection.scalar(
+                text("SELECT session_user")
+            )
+    finally:
+        await runtime_engine.dispose()
 
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
