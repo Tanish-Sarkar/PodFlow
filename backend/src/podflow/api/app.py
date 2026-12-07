@@ -1,8 +1,10 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from podflow.api.access_logs import install_access_log_filters
 from podflow.api.v1.health import router as health_router
 from podflow.api.v1.workflows import router as workflows_router
+from podflow.core.config import get_settings
 
 _SHARE_PATH_PREFIX = "/api/v1/shares/"
 _SHARE_NO_CACHE_HEADERS = {
@@ -24,6 +26,12 @@ def create_app() -> FastAPI:
         version="0.1.0",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[get_settings().app_url.rstrip("/")],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
     )
 
     # Register API v1 routers
