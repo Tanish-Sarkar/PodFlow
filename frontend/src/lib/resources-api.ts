@@ -98,6 +98,8 @@ async function request<T>(
     throw new ResourceApiError(message, response.status);
   }
 
+  if (response.status === 204) return undefined as T;
+
   try {
     return (await response.json()) as T;
   } catch {
@@ -116,6 +118,10 @@ export function splitResourceLines(text: string): Array<{ lineNumber: number; va
 
 export function listResources(accessToken: string, fetcher?: Fetcher): Promise<Resource[]> {
   return request<Resource[]>("/resources?limit=100", accessToken, {}, fetcher);
+}
+
+export function deleteResource(accessToken: string, resourceId: string, fetcher?: Fetcher): Promise<void> {
+  return request<void>(`/resources/${encodeURIComponent(resourceId)}`, accessToken, { method: "DELETE" }, fetcher);
 }
 
 export function registerResources(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   listResources,
+  deleteResource,
   registerResources,
   ResourceApiError,
   splitResourceLines,
@@ -99,6 +100,26 @@ describe("resource API client", () => {
     expect(saved).toEqual([resource]);
     expect(requestInit?.cache).toBe("no-store");
     expect(requestInit?.headers).toMatchObject({ Authorization: "Bearer verified-session-token" });
+  });
+
+  it("deletes a resource with the session and accepts the empty 204 response", async () => {
+    let requestUrl;
+    let requestInit;
+    await expect(deleteResource("verified-session-token", resource.id, async (input, init) => {
+      requestUrl = String(input);
+      requestInit = init;
+      return new Response(null, { status: 204 });
+    })).resolves.toBeUndefined();
+    expect(requestUrl).toEndWith(`/api/v1/resources/${resource.id}`);
+    expect(requestInit.method).toBe("DELETE");
+    expect(requestInit.headers).toMatchObject({ Authorization: "Bearer verified-session-token" });
+  });
+
+  it("reports delete failures without treating them as success", async () => {
+    await expect(deleteResource("token", resource.id, async () => jsonResponse({}, 404)))
+      .rejects.toMatchObject({ status: 404 });
+    await expect(deleteResource("token", resource.id, async () => { throw new TypeError("offline"); }))
+      .rejects.toMatchObject({ status: null });
   });
 
   it("maps authentication, validation, server, and network failures", async () => {

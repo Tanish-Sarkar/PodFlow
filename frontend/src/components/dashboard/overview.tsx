@@ -9,6 +9,7 @@ import {
 } from "@/lib/dashboard-fixtures";
 import {
   listResources,
+  deleteResource,
   registerResources,
   splitResourceLines,
   describeResourceOutcome,
@@ -68,12 +69,14 @@ function StatsBar({ name, resourceCount }: { name: string; resourceCount: number
 // ---------------------------------------------------------------------------
 function ResourceEntryPanel({
   isSubmitting,
+  isRemoving,
   authRequired,
   error,
   outcomes,
   onSubmit,
 }: {
   isSubmitting: boolean;
+  isRemoving: boolean;
   authRequired: boolean;
   error: string | null;
   outcomes: ResourceOutcome[];
@@ -149,7 +152,7 @@ function ResourceEntryPanel({
             )}
             aria-describedby={inputError || error || authRequired ? "url-errors" : undefined}
             aria-invalid={Boolean(inputError || error)}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isRemoving}
           />
         </div>
 
@@ -170,7 +173,7 @@ function ResourceEntryPanel({
           <button
             type="submit"
             id="add-resources-btn"
-            disabled={isSubmitting || authRequired}
+            disabled={isSubmitting || isRemoving || authRequired}
             className="btn btn-primary shrink-0 text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isSubmitting ? "Registering…" : authRequired ? "Sign-in required" : <><PlusIcon className="size-4" /> Register URLs</>}
@@ -211,12 +214,21 @@ function ResourceList({
   state,
   error,
   onRetry,
+  removingId,
+  removeError,
+  onRemove,
+  registrationPending,
 }: {
   resources: Resource[];
   state: "loading" | "ready" | "error" | "auth_required";
   error: string | null;
   onRetry: () => void;
+  removingId: string | null;
+  removeError: string | null;
+  onRemove: (resourceId: string) => void;
+  registrationPending: boolean;
 }) {
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   return (
     <section aria-labelledby="resources-heading" className="rounded-xl border border-line bg-surface [box-shadow:var(--shadow-card)]">
       <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
@@ -235,19 +247,33 @@ function ResourceList({
         <button type="button" onClick={onRetry} className="btn btn-secondary shrink-0 text-sm">Retry</button>
       </div>}
       {state === "ready" && resources.length === 0 && <p className="p-5 text-[13px] text-muted">No resources registered yet. Add URLs above to get started.</p>}
+      {removeError && <p role="alert" className="px-5 pt-3 text-[13px] text-red-600">{removeError}</p>}
       {state === "ready" && resources.length > 0 && <ul role="list" className="divide-y divide-line">
         {resources.map((resource) => (
-          <li key={resource.id} className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-paper">
+          <li key={resource.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5 transition-colors hover:bg-paper">
             <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-100 text-sky-600">
               {resource.kind === "url" ? <ArticleIcon className="size-4" /> : <DocumentIcon className="size-4" />}
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 basis-40">
               <p className="truncate text-[14px] font-medium text-ink">{resource.title ?? resource.submitted_url ?? "Uploaded file"}</p>
               {resource.submitted_url && <p className="truncate text-[12px] text-muted">{resource.submitted_url}</p>}
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <time className="text-[11px] text-muted" dateTime={resource.created_at}>{new Date(resource.created_at).toLocaleDateString()}</time>
               <span className="rounded-full bg-evidence-tint px-2.5 py-0.5 text-[11px] font-semibold text-evidence">Registered</span>
+              {confirmId === resource.id ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[12px] text-muted">Remove permanently?</span>
+                  <button type="button" disabled={removingId !== null || registrationPending} onClick={() => onRemove(resource.id)} className="btn btn-secondary text-sm disabled:opacity-60" aria-label={`Confirm removal of ${resource.title ?? resource.submitted_url ?? "resource"}`}>
+                    {removingId === resource.id ? "Removing…" : "Confirm"}
+                  </button>
+                  <button type="button" disabled={removingId !== null} onClick={() => setConfirmId(null)} className="btn btn-secondary text-sm">Cancel</button>
+                </div>
+              ) : (
+                <button type="button" disabled={removingId !== null || registrationPending} onClick={() => setConfirmId(resource.id)} className="btn btn-secondary text-sm disabled:opacity-60" aria-label={`Remove ${resource.title ?? resource.submitted_url ?? "resource"}`}>
+                  Remove
+                </button>
+              )}
             </div>
           </li>
         ))}
@@ -428,6 +454,8 @@ export function DashboardOverview({
   const [requestError, setRequestError] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<ResourceOutcome[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   const loadSavedResources = useCallback(async () => {
     if (!accessToken) {
@@ -496,6 +524,24 @@ export function DashboardOverview({
     }
   }
 
+  async function handleRemove(resourceId: string) {
+    if (!accessToken || removingId) return;
+    setRemovingId(resourceId);
+    setRemoveError(null);
+    try {
+      await deleteResource(accessToken, resourceId);
+      setResources((current) => current.filter((resource) => resource.id !== resourceId));
+      setOutcomes((current) => current.filter((outcome) => outcome.resource?.id !== resourceId));
+    } catch (error) {
+      setRemoveError(error instanceof Error ? error.message : "Could not remove the resource. Try again.");
+      if (error instanceof ResourceApiError && (error.status === 401 || error.status === 403)) {
+        setLoadState("auth_required");
+      }
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
   const visibleLoadState = accessToken ? loadState : "auth_required";
 
   return (
@@ -506,6 +552,7 @@ export function DashboardOverview({
       {/* Resource entry */}
       <ResourceEntryPanel
         isSubmitting={isSubmitting}
+        isRemoving={removingId !== null}
         authRequired={!accessToken || visibleLoadState === "auth_required"}
         error={requestError}
         outcomes={outcomes}
@@ -513,7 +560,7 @@ export function DashboardOverview({
       />
 
       {/* Resource list */}
-      <ResourceList resources={resources} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} />
+      <ResourceList resources={resources} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} removingId={removingId} removeError={removeError} onRemove={(id) => void handleRemove(id)} registrationPending={isSubmitting} />
 
       {/* Knowledge artifacts */}
       <ArtifactsSection />
