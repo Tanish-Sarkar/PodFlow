@@ -2,7 +2,14 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { readDevSession, clearDevSession, type DevPreviewSession } from "@/lib/dev-session";
+import {
+  isDevEnvironment,
+  readDevSession,
+  writeDevSession,
+  clearDevSession,
+  MOCK_DEV_SESSION,
+  type DevPreviewSession,
+} from "@/lib/dev-session";
 import { DashboardShell } from "@/components/dashboard/shell";
 import { DashboardOverview } from "@/components/dashboard/overview";
 import { createLogger } from "@/lib/logger";
@@ -20,8 +27,8 @@ const log = createLogger("DashboardGuard");
 // 1. Both server render and initial browser render output the exact same loading
 //    spinner state.
 // 2. sessionStorage is read only after mounting inside an effect.
-// 3. If a valid developer preview session exists, we update state to render the
-//    dashboard; otherwise, we redirect to /login.
+// 3. Development creates a tab-scoped mock preview session automatically.
+// 4. Production returns to the public site until real authentication is ready.
 // ---------------------------------------------------------------------------
 
 function DashboardLoading() {
@@ -50,25 +57,35 @@ export default function DashboardGuard() {
   useEffect(() => {
     log.info("DashboardGuard mounted — checking dev session");
     const existingSession = readDevSession();
-    if (!existingSession) {
-      log.warn("No valid dev session found — redirecting to /login");
-      router.replace("/login");
+    if (existingSession) {
+      log.info("Dev preview session validated, loading dashboard", {
+        displayName: existingSession.displayName,
+        displayEmail: existingSession.displayEmail,
+      });
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Client mount sync from sessionStorage
+      setSession(existingSession);
+      setIsLoading(false);
       return;
     }
-    log.info("Dev session validated, loading dashboard", {
-      displayName: existingSession.displayName,
-      displayEmail: existingSession.displayEmail,
-    });
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Client mount sync from sessionStorage
-    setSession(existingSession);
+
+    if (!isDevEnvironment()) {
+      log.info("Preview is development only — returning to the public site");
+      router.replace("/");
+      return;
+    }
+
+    log.info("Starting development preview without a login page");
+    writeDevSession(MOCK_DEV_SESSION);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Client mount sync for development preview
+    setSession(MOCK_DEV_SESSION);
     setIsLoading(false);
   }, [router]);
 
   function handleSignOut() {
     log.info("User initiated sign-out from developer preview");
     clearDevSession();
-    log.info("Dev session cleared, redirecting to /login");
-    router.replace("/login");
+    log.info("Dev session cleared, returning to the public site");
+    router.replace("/");
   }
 
   if (isLoading || !session) {

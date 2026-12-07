@@ -22,9 +22,6 @@ export function ClosingCta() {
               Open Dashboard Preview
               <ArrowRightIcon className="size-4" />
             </Link>
-            <Link href="/login" className="btn btn-secondary">
-              Sign in
-            </Link>
             <a href="#artifact" className="btn btn-secondary">
               Preview an artifact
             </a>
