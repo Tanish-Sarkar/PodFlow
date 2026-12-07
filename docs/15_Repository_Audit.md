@@ -1,5 +1,8 @@
 # PodFlow Repository Audit
 
+> This is a dated audit. Historical planning files named below were removed from
+> the working tree during documentation consolidation and remain in Git history.
+
 **Audit date:** 2026-10-24  
 **Repository state examined:** `feature/backend-foundation` at `a9d8238` (`fix(ci): generate Next types before typecheck and repair CodeRabbit config`)  
 **Working tree before this documentation work:** clean; branch was one commit ahead of `origin/feature/backend-foundation`.

@@ -46,3 +46,19 @@ identify what belongs in the first complete release. Preserve the quality
 gates for citations, ownership, and safe sharing; if time is short, defer
 lower-priority connector breadth or polish rather than skipping those
 gates.
+
+## Core proof of concept
+
+Before expanding into presentation, exports, email and connectors, evaluate
+one YouTube source, one web page, one PDF, and a multi-source run through
+normalization, chunking, embeddings, pgvector retrieval, structured generation,
+and citation-aware artifact viewing and question answering. Use one embedding
+model and retain source references through the pipeline.
+
+Build a dataset of 10–20 sources with 5–10 questions per source, expected
+evidence, and deliberately difficult questions. Measure recall@5, qualitative
+precision, citation correctness, unsupported-claim rate, structured-output
+validation rate, latency, and approximate cost per artifact. Proceed when
+retrieval is useful, citations are traceable, outputs validate, failures are
+recoverable, and retrieval materially improves grounding over prompting with
+the whole source. These are proposed evaluation criteria, not measured results.
