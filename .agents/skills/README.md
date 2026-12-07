@@ -6,14 +6,7 @@ This directory contains focused, reusable procedures for AI agents and engineers
 
 | Skill | Use when | Location |
 | --- | --- | --- |
-| Unit testing | Testing a function, component, parser, or module in isolation. | [unit-testing](testing/unit-testing/SKILL.md) |
-| Integration testing | Testing module/service/database boundaries. | [integration-testing](testing/integration-testing/SKILL.md) |
-| E2E testing | Checking an end-to-end user journey across UI and backend. | [e2e-testing](testing/e2e-testing/SKILL.md) |
-| Browser and UI testing | Checking rendering, navigation, responsiveness, interaction, and browser behavior. | [browser-ui-testing](testing/browser-ui-testing/SKILL.md) |
-| API testing | Checking endpoint schemas, status/error behavior, and access boundaries. | [api-testing](testing/api-testing/SKILL.md) |
-| Security testing | Reviewing auth, authorization, input boundaries, dependencies, and secrets safely. | [security-testing](testing/security-testing/SKILL.md) |
-| Accessibility testing | Checking keyboard access, semantics, focus, contrast, and assistive behavior. | [accessibility-testing](testing/accessibility-testing/SKILL.md) |
-| CI/CD quality gates | Deciding which deterministic checks block commits, PRs, and releases. | [ci-cd-quality-gates](testing/ci-cd-quality-gates/SKILL.md) |
+| Testing | Select and run relevant unit, API, integration, browser, accessibility, security, and CI checks. | [testing](testing/SKILL.md) |
 | Repository audit | Producing a repeatable, read-only, evidence-backed repository report. | [repository-audit](engineering/repository-audit/SKILL.md) |
 | Code-writing standards | Applying the project's required implementation/change discipline. | [code-writing-standards](engineering/code-writing-standards/SKILL.md) |
 
@@ -23,7 +16,7 @@ This directory contains focused, reusable procedures for AI agents and engineers
 2. For broad or unclear state, run the read-only repository audit skill.
 3. Convert the agreed requirement into observable acceptance criteria and risk-based test cases.
 4. Apply code-writing standards before editing.
-5. Choose relevant test skills; do not run every test category for every small change.
+5. Choose relevant sections of the testing skill; do not run every test category for every small change.
 6. Run the applicable local checks and CI gates. Report blocked checks as blocked, never as passed.
 7. Update implementation status and user/developer instructions when behavior or setup changes.
 8. Review the diff, links, and Git state; report changed files, exact checks, remaining risks, and next steps.
@@ -35,3 +28,4 @@ From `backend/`: `uv run ruff check .`, `uv run pytest`, and `uv run alembic -c 
 From `frontend/`: `bun run lint`, `bun run typecheck`, `bun run build`, and `bun run test:e2e` (build first; install the Playwright browser once). On Windows, the checked-in Playwright configuration supports installed Edge through `$env:PW_CHANNEL="msedge"; bun run test:e2e`.
 
 No model benchmark harness, database container, load-test runner, visual-baseline service, deployment smoke environment, or production deployment is currently configured.
+
