@@ -21,6 +21,7 @@ from podflow.schemas.database import (
     ConversationRead,
     ResourceBatchCreate,
 )
+from podflow.security.resource_probe import ProbeFailure
 
 
 def run_sync(coroutine):
@@ -220,6 +221,81 @@ def test_batch_registration_reports_created_and_same_paste_duplicate(monkeypatch
     assert result.results[1].resource.id == resource.id
     assert probes == ["https://example.com/"]
     assert user.auth_user_id in db.statements[0].compile().params.values()
+
+
+def test_batch_registration_preserves_partial_results_and_original_line_numbers(monkeypatch):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(),
+        owner_id=owner_id,
+        kind="url",
+        submitted_url="https://good.example/",
+        title=None,
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db = FakeSession(
+        [FakeResult(scalars=[]), FakeResult(scalar=resource.id), FakeResult(scalar=resource)]
+    )
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+    probes = []
+
+    async def probe(url):
+        probes.append(url)
+        if "offline" in url:
+            raise ProbeFailure("timeout")
+
+    monkeypatch.setattr(workflows, "check_url_available", probe)
+    result = run_sync(
+        workflows.create_resources_batch(
+            ResourceBatchCreate(text="\nhttps://good.example\nnot a URL\nhttps://offline.example\n"),
+            user,
+            db,
+        )
+    )
+
+    assert [(item.line_number, item.status) for item in result.results] == [
+        (2, "created"),
+        (3, "invalid"),
+        (4, "unavailable"),
+    ]
+    assert result.results[2].error_code == "timeout"
+    assert len(probes) == 2
+    assert all(owner_id in statement.compile().params.values() for statement in db.statements)
+
+
+def test_batch_registration_returns_owned_duplicate_without_probe(monkeypatch):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(),
+        owner_id=owner_id,
+        kind="url",
+        submitted_url="https://saved.example/",
+        title=None,
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db = FakeSession([FakeResult(scalars=[resource])])
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+
+    async def unexpected_probe(url):
+        pytest.fail(f"already registered URL was probed: {url}")
+
+    monkeypatch.setattr(workflows, "check_url_available", unexpected_probe)
+    result = run_sync(
+        workflows.create_resources_batch(
+            ResourceBatchCreate(text="https://saved.example"),
+            user,
+            db,
+        )
+    )
+
+    assert result.results[0].status == "already_exists"
+    assert result.results[0].resource.id == resource.id
+    assert len(db.statements) == 1
+    assert owner_id in db.statements[0].compile().params.values()
 
 
 def test_artifact_list_returns_latest_version_in_one_query():
