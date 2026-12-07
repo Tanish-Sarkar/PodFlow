@@ -52,3 +52,7 @@ test-results/
 # Local data
 tmp/
 data/
+
+# Shareable local development identity fixture (dummy credentials only)
+!backend/data/
+!backend/data/user.json
