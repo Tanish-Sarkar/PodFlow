@@ -81,7 +81,7 @@ def test_migration_declares_owner_policy_for_each_new_table():
         Path(__file__).parents[3]
         / "alembic"
         / "versions"
-        / "c2f3a61d740b_initial_knowledge_schema.py"
+        / "0003_initial_knowledge_schema.py"
     )
     spec = importlib.util.spec_from_file_location("knowledge_schema_migration", migration_path)
     assert spec is not None and spec.loader is not None
@@ -98,7 +98,7 @@ def test_share_resolver_checks_expiry_revocation_and_returns_only_snapshot():
         Path(__file__).parents[3]
         / "alembic"
         / "versions"
-        / "c2f3a61d740b_initial_knowledge_schema.py"
+        / "0003_initial_knowledge_schema.py"
     )
     source = migration_path.read_text(encoding="utf-8")
     resolver = source.split("CREATE FUNCTION public.resolve_presentation_share", 1)[1]
