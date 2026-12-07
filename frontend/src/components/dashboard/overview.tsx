@@ -1,20 +1,25 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  MOCK_RESOURCES,
   MOCK_ARTIFACTS,
   MOCK_STATS,
   MOCK_INTEGRATIONS,
-  type MockResource,
   type MockArtifact,
 } from "@/lib/dashboard-fixtures";
+import {
+  listResources,
+  registerResources,
+  splitResourceLines,
+  describeResourceOutcome,
+  ResourceApiError,
+  type Resource,
+  type ResourceOutcome,
+} from "@/lib/resources-api";
 import {
   PlusIcon,
   LinkIcon,
   CheckCircleIcon,
-  ClockIcon,
-  VideoIcon,
   ArticleIcon,
   DocumentIcon,
   KnowledgeIcon,
@@ -23,41 +28,16 @@ import {
   AlertIcon,
 } from "./icons";
 import { cn } from "@/lib/utils";
-import { createLogger } from "@/lib/logger";
-
-const log = createLogger("DashboardOverview");
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-function kindIcon(kind: MockResource["kind"]) {
-  switch (kind) {
-    case "video":
-      return VideoIcon;
-    case "article":
-      return ArticleIcon;
-    case "document":
-      return DocumentIcon;
-    default:
-      return DocumentIcon;
-  }
-}
-
-function isValidUrl(value: string): boolean {
-  try {
-    new URL(value.trim());
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Stats bar
 // ---------------------------------------------------------------------------
-function StatsBar({ name }: { name: string }) {
+function StatsBar({ name, resourceCount }: { name: string; resourceCount: number | null }) {
   const stats = [
-    { label: "Resources", value: MOCK_STATS.resourceCount },
+    { label: "Resources", value: resourceCount === null ? "—" : resourceCount },
     { label: "Artifacts", value: MOCK_STATS.artifactCount },
     { label: "Last active", value: MOCK_STATS.lastActive },
   ];
@@ -86,57 +66,46 @@ function StatsBar({ name }: { name: string }) {
 // ---------------------------------------------------------------------------
 // Resource entry panel
 // ---------------------------------------------------------------------------
-interface EnteredResource {
-  id: string;
-  url: string;
-  status: "added";
-}
-
 function ResourceEntryPanel({
-  added,
-  onAdd,
+  isSubmitting,
+  authRequired,
+  error,
+  outcomes,
+  onSubmit,
 }: {
-  added: EnteredResource[];
-  onAdd: (urls: string[]) => void;
+  isSubmitting: boolean;
+  authRequired: boolean;
+  error: string | null;
+  outcomes: ResourceOutcome[];
+  onSubmit: (text: string) => Promise<boolean>;
 }) {
-  const [value, setValue] = useState("");
-  const [errors, setErrors] = useState<string[]>([]);
+  const [value, setValue] = useState('');
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [outcomeLines, setOutcomeLines] = useState<Array<{ lineNumber: number; value: string }>>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const lines = value
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    log.info("Resource entry form submitted", { lineCount: lines.length });
-
-    if (!lines.length) {
-      log.debug("Resource submit ignored: textarea was empty");
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!splitResourceLines(value).length) {
+      setInputError('Paste at least one URL, with one URL on each line.');
       return;
     }
-
-    const invalid = lines.filter((l) => !isValidUrl(l));
-    if (invalid.length) {
-      log.warn("Resource submission has invalid URLs", {
-        invalidUrls: invalid,
-        validCount: lines.length - invalid.length,
-        invalidCount: invalid.length,
-      });
-      setErrors(invalid);
-      return;
+    setInputError(null);
+    const submittedLines = splitResourceLines(value);
+    const completed = await onSubmit(value);
+    if (completed) {
+      setOutcomeLines(submittedLines);
+      setValue("");
+      textareaRef.current?.focus();
     }
-
-    log.info("All URLs valid, adding resources to workspace", {
-      urls: lines,
-      count: lines.length,
-    });
-    setErrors([]);
-    onAdd(lines);
-    setValue("");
-    textareaRef.current?.focus();
   }
+
+  const lines = splitResourceLines(value);
+  const rowFor = (outcome: ResourceOutcome) =>
+    outcome.submitted_url
+      ?? outcomeLines.find((line) => line.lineNumber === outcome.line_number)?.value
+      ?? lines.find((line) => line.lineNumber === outcome.line_number)?.value
+      ?? 'URL';
 
   return (
     <section
@@ -153,7 +122,7 @@ function ResourceEntryPanel({
             Add resources
           </h2>
           <p className="mt-0.5 text-[13px] text-muted">
-            Paste one URL per line — videos, articles, PDFs, pages.
+            Paste one URL per line. Empty lines are ignored.
           </p>
         </div>
       </div>
@@ -167,58 +136,63 @@ function ResourceEntryPanel({
             id="resource-urls"
             ref={textareaRef}
             value={value}
-            onChange={(e) => {
-              setValue(e.target.value);
-              if (errors.length) setErrors([]);
+            onChange={(event) => {
+              setValue(event.target.value);
+              if (inputError) setInputError(null);
             }}
             rows={4}
-            placeholder={"https://www.youtube.com/watch?v=…\nhttps://example.com/article\nhttps://example.com/report.pdf"}
+            placeholder={'https://example.com/article\\nhttps://example.com/report.pdf'}
             className={cn(
               "w-full resize-none rounded-lg border bg-paper px-3.5 py-3 font-mono text-[13px] text-ink placeholder:font-sans placeholder:text-muted transition-colors duration-150",
               "focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20",
-              errors.length ? "border-red-400" : "border-line",
+              inputError || error ? "border-red-400" : "border-line",
             )}
-            aria-describedby={errors.length ? "url-errors" : undefined}
-            aria-invalid={errors.length > 0}
+            aria-describedby={inputError || error || authRequired ? "url-errors" : undefined}
+            aria-invalid={Boolean(inputError || error)}
+            disabled={isSubmitting}
           />
         </div>
 
-        {errors.length > 0 && (
+        {(inputError || error || authRequired) && (
           <p id="url-errors" role="alert" className="mt-1.5 flex items-center gap-1.5 text-[12px] text-red-600">
             <AlertIcon className="size-3.5 shrink-0" />
-            Invalid URLs: {errors.join(", ")}
+            {inputError ?? error ?? "Sign in with a real PodFlow account to register resources. Developer preview is not authenticated."}
           </p>
         )}
+
+        {isSubmitting && <p role="status" aria-live="polite" className="mt-2 text-[13px] text-muted">Checking and registering URLs…</p>}
 
         <div className="mt-3 flex items-center justify-between gap-3">
           <p className="text-[12px] text-muted">
             <LinkIcon className="mr-1 inline size-3.5 align-middle" />
-            URLs are validated locally — no fetching in preview mode.
+            Registration checks availability. It does not process page content.
           </p>
           <button
             type="submit"
             id="add-resources-btn"
-            className="btn btn-primary shrink-0 text-sm"
+            disabled={isSubmitting || authRequired}
+            className="btn btn-primary shrink-0 text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <PlusIcon className="size-4" />
-            Add to workspace
+            {isSubmitting ? "Registering…" : authRequired ? "Sign-in required" : <><PlusIcon className="size-4" /> Register URLs</>}
           </button>
         </div>
       </form>
 
-      {/* Newly added URLs this session */}
-      {added.length > 0 && (
+      {outcomes.length > 0 && (
         <div className="mt-4 border-t border-line pt-4">
-          <p className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted">
-            Added this session
+          <p className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted" aria-live="polite">
+            Registration results
           </p>
           <ul className="space-y-1.5">
-            {added.map((r) => (
-              <li key={r.id} className="flex items-center gap-2 text-[13px]">
-                <CheckCircleIcon className="size-4 shrink-0 text-evidence" />
-                <span className="truncate font-mono text-body">{r.url}</span>
-                <span className="ml-auto shrink-0 rounded-full bg-evidence-tint px-2 py-0.5 text-[11px] font-medium text-evidence">
-                  Added
+            {outcomes.map((outcome) => (
+              <li key={`${outcome.line_number}-${outcome.status}`} className="flex items-center gap-2 text-[13px]">
+                {outcome.status === "created" || outcome.status === "already_exists"
+                  ? <CheckCircleIcon className="size-4 shrink-0 text-evidence" />
+                  : <AlertIcon className="size-4 shrink-0 text-amber-600" />}
+                <span className="shrink-0 text-muted">Line {outcome.line_number}</span>
+                <span className="min-w-0 truncate font-mono text-body" title={rowFor(outcome)}>{rowFor(outcome)}</span>
+                <span className="ml-auto shrink-0 rounded-full bg-line px-2 py-0.5 text-[11px] font-medium text-muted">
+                  {describeResourceOutcome(outcome)}
                 </span>
               </li>
             ))}
@@ -230,77 +204,57 @@ function ResourceEntryPanel({
 }
 
 // ---------------------------------------------------------------------------
-// Resource list
+// Persisted resource list
 // ---------------------------------------------------------------------------
-function ResourceList({ extras }: { extras: EnteredResource[] }) {
-  const combined = [
-    ...MOCK_RESOURCES,
-    ...extras.map((e) => ({
-      id: e.id,
-      url: e.url,
-      title: e.url,
-      kind: "article" as const,
-      status: "added" as const,
-      addedAt: new Date().toISOString().split("T")[0],
-    })),
-  ];
-
-  if (!combined.length) return null;
-
+function ResourceList({
+  resources,
+  state,
+  error,
+  onRetry,
+}: {
+  resources: Resource[];
+  state: "loading" | "ready" | "error" | "auth_required";
+  error: string | null;
+  onRetry: () => void;
+}) {
   return (
     <section aria-labelledby="resources-heading" className="rounded-xl border border-line bg-surface [box-shadow:var(--shadow-card)]">
       <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
         <h2 id="resources-heading" className="text-[15px] font-semibold text-ink">
-          Resources ({combined.length})
+          Registered resources ({state === "ready" ? resources.length : "—"})
         </h2>
-        <span className="text-[12px] text-muted">
-          Preview only — no backend processing
-        </span>
+        <span className="text-[12px] text-muted">Registration status only</span>
       </div>
 
-      <ul role="list" className="divide-y divide-line">
-        {combined.map((r) => {
-          const KindIcon = kindIcon(r.kind);
-          return (
-            <li key={r.id} className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-paper">
-              <div
-                className={cn(
-                  "flex size-8 shrink-0 items-center justify-center rounded-lg",
-                  r.kind === "video"
-                    ? "bg-violet-100 text-violet-600"
-                    : r.kind === "article"
-                    ? "bg-sky-100 text-sky-600"
-                    : "bg-teal-100 text-teal-600",
-                )}
-              >
-                <KindIcon className="size-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[14px] font-medium text-ink">{r.title}</p>
-                <p className="truncate text-[12px] text-muted">{r.url}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="text-[11px] text-muted">{r.addedAt}</span>
-                {r.status === "sample" ? (
-                  <span className="flex items-center gap-1 rounded-full bg-tint px-2.5 py-0.5 text-[11px] font-semibold text-primary">
-                    Sample preview
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-1 rounded-full bg-line px-2.5 py-0.5 text-[11px] font-medium text-muted">
-                    <ClockIcon className="size-3" />
-                    Added (preview)
-                  </span>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {state === "loading" && <div className="space-y-3 p-5" role="status" aria-label="Loading resources">
+        {[0, 1, 2].map((item) => <div key={item} className="h-10 animate-pulse rounded-lg bg-paper" />)}
+      </div>}
+      {state === "auth_required" && <p className="p-5 text-[13px] text-muted">Sign in with a real account to load your saved resources. Developer preview is not authenticated.</p>}
+      {state === "error" && <div className="flex items-center justify-between gap-3 p-5 text-[13px] text-red-600">
+        <p role="alert">{error ?? "Could not load your resources."}</p>
+        <button type="button" onClick={onRetry} className="btn btn-secondary shrink-0 text-sm">Retry</button>
+      </div>}
+      {state === "ready" && resources.length === 0 && <p className="p-5 text-[13px] text-muted">No resources registered yet. Add URLs above to get started.</p>}
+      {state === "ready" && resources.length > 0 && <ul role="list" className="divide-y divide-line">
+        {resources.map((resource) => (
+          <li key={resource.id} className="flex items-center gap-3 px-5 py-3.5 transition-colors hover:bg-paper">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-100 text-sky-600">
+              {resource.kind === "url" ? <ArticleIcon className="size-4" /> : <DocumentIcon className="size-4" />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[14px] font-medium text-ink">{resource.title ?? resource.submitted_url ?? "Uploaded file"}</p>
+              {resource.submitted_url && <p className="truncate text-[12px] text-muted">{resource.submitted_url}</p>}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <time className="text-[11px] text-muted" dateTime={resource.created_at}>{new Date(resource.created_at).toLocaleDateString()}</time>
+              <span className="rounded-full bg-evidence-tint px-2.5 py-0.5 text-[11px] font-semibold text-evidence">Registered</span>
+            </div>
+          </li>
+        ))}
+      </ul>}
     </section>
   );
 }
-
-// ---------------------------------------------------------------------------
 // Artifact cards
 // ---------------------------------------------------------------------------
 const TAG_STYLES: Record<string, string> = {
@@ -459,38 +413,107 @@ function IntegrationsSection() {
 // ---------------------------------------------------------------------------
 // Main overview
 // ---------------------------------------------------------------------------
-export function DashboardOverview({ displayName }: { displayName: string }) {
-  const [sessionResources, setSessionResources] = useState<EnteredResource[]>([]);
+type ResourceLoadState = "loading" | "ready" | "error" | "auth_required";
 
-  log.debug("DashboardOverview render", {
-    displayName,
-    sessionResourceCount: sessionResources.length,
-  });
+export function DashboardOverview({
+  displayName,
+  accessToken = null,
+}: {
+  displayName: string;
+  accessToken?: string | null;
+}) {
+  const [resources, setResources] = useState<Resource[]>([]);
+  const [loadState, setLoadState] = useState<ResourceLoadState>(accessToken ? "loading" : "auth_required");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [outcomes, setOutcomes] = useState<ResourceOutcome[]>([]);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  function handleAdd(urls: string[]) {
-    const newResources: EnteredResource[] = urls.map((url) => ({
-      id: `session-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      url,
-      status: "added",
-    }));
-    log.info("Session resources updated", {
-      newCount: newResources.length,
-      totalAfter: sessionResources.length + newResources.length,
-      urls,
-    });
-    setSessionResources((prev) => [...prev, ...newResources]);
+  const loadSavedResources = useCallback(async () => {
+    if (!accessToken) {
+      setLoadState("auth_required");
+      setResources([]);
+      return;
+    }
+
+    setLoadState("loading");
+    setLoadError(null);
+    try {
+      setResources(await listResources(accessToken));
+      setLoadState("ready");
+    } catch (error) {
+      if (error instanceof ResourceApiError && (error.status === 401 || error.status === 403)) {
+        setLoadState("auth_required");
+      } else {
+        setLoadState("error");
+      }
+      setLoadError(error instanceof Error ? error.message : "Could not load your resources.");
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let active = true;
+    listResources(accessToken)
+      .then((saved) => {
+        if (!active) return;
+        setResources(saved);
+        setLoadState("ready");
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (error instanceof ResourceApiError && (error.status === 401 || error.status === 403)) {
+          setLoadState("auth_required");
+        } else {
+          setLoadState("error");
+        }
+        setLoadError(error instanceof Error ? error.message : "Could not load your resources.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken]);
+
+  async function handleRegister(text: string): Promise<boolean> {
+    if (!accessToken) return false;
+    setIsSubmitting(true);
+    setRequestError(null);
+    setOutcomes([]);
+    try {
+      const response = await registerResources(accessToken, text);
+      setOutcomes(response.results);
+      await loadSavedResources();
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not register these URLs. Try again.";
+      setRequestError(message);
+      if (error instanceof ResourceApiError && (error.status === 401 || error.status === 403)) {
+        setLoadState("auth_required");
+      }
+      return false;
+    } finally {
+      setIsSubmitting(false);
+    }
   }
+
+  const visibleLoadState = accessToken ? loadState : "auth_required";
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
       {/* Page header */}
-      <StatsBar name={displayName} />
+      <StatsBar name={displayName} resourceCount={visibleLoadState === "ready" ? resources.length : null} />
 
       {/* Resource entry */}
-      <ResourceEntryPanel added={sessionResources} onAdd={handleAdd} />
+      <ResourceEntryPanel
+        isSubmitting={isSubmitting}
+        authRequired={!accessToken || visibleLoadState === "auth_required"}
+        error={requestError}
+        outcomes={outcomes}
+        onSubmit={handleRegister}
+      />
 
       {/* Resource list */}
-      <ResourceList extras={sessionResources} />
+      <ResourceList resources={resources} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} />
 
       {/* Knowledge artifacts */}
       <ArtifactsSection />

@@ -1,0 +1,116 @@
+import { describe, expect, it } from "bun:test";
+import {
+  listResources,
+  registerResources,
+  ResourceApiError,
+  splitResourceLines,
+  describeResourceOutcome,
+} from "./resources-api";
+
+const resource = {
+  id: "resource-1",
+  owner_id: "user-1",
+  kind: "url",
+  submitted_url: "https://example.com/",
+  title: null,
+  created_at: "2026-12-07T12:00:00Z",
+  updated_at: "2026-12-07T12:00:00Z",
+};
+
+function jsonResponse(value, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("resource API client", () => {
+  it("keeps original line numbers and ignores blank lines", () => {
+    expect(splitResourceLines(" \r\nhttps://example.com\n\n  not a url  ")).toEqual([
+      { lineNumber: 2, value: "https://example.com" },
+      { lineNumber: 4, value: "not a url" },
+    ]);
+  });
+
+  it("gives clear feedback for every backend outcome", () => {
+    const outcome = (status, extras = {}) => ({
+      line_number: 1,
+      submitted_url: null,
+      status,
+      resource: null,
+      duplicate_of_line: null,
+      error_code: null,
+      ...extras,
+    });
+    expect(describeResourceOutcome(outcome("created"))).toBe("Registered");
+    expect(describeResourceOutcome(outcome("already_exists"))).toBe("Already registered");
+    expect(describeResourceOutcome(outcome("duplicate_in_batch", { duplicate_of_line: 2 })))
+      .toBe("Duplicate in this list (line 2)");
+    expect(describeResourceOutcome(outcome("unavailable", { error_code: "timeout" })))
+      .toContain("timed out");
+    expect(describeResourceOutcome(outcome("invalid", { error_code: "invalid_port" })))
+      .toContain("unsupported port");
+  });
+
+  it("submits the multiline body to the batch endpoint and preserves partial outcomes", async () => {
+    const response = {
+      results: [
+        { line_number: 1, submitted_url: resource.submitted_url, status: "created", resource, duplicate_of_line: null, error_code: null },
+        { line_number: 3, submitted_url: resource.submitted_url, status: "duplicate_in_batch", resource, duplicate_of_line: 1, error_code: null },
+        { line_number: 4, submitted_url: "https://offline.example/", status: "unavailable", resource: null, duplicate_of_line: null, error_code: "timeout" },
+        { line_number: 5, submitted_url: null, status: "invalid", resource: null, duplicate_of_line: null, error_code: "invalid_url" },
+      ],
+    };
+    let requestUrl = "";
+    let requestInit;
+    const result = await registerResources("verified-session-token", "https://example.com\n\nhttps://example.com/\nhttps://offline.example\nnope", async (input, init) => {
+      requestUrl = String(input);
+      requestInit = init;
+      return jsonResponse(response);
+    });
+
+    expect(requestUrl).toContain("/api/v1/resources/batch");
+    expect(requestInit?.method).toBe("POST");
+    expect(requestInit?.headers).toMatchObject({ Authorization: "Bearer verified-session-token", "Content-Type": "application/json" });
+    expect(JSON.parse(String(requestInit?.body))).toEqual({ text: "https://example.com\n\nhttps://example.com/\nhttps://offline.example\nnope" });
+    expect(result.results.map((item) => item.status)).toEqual(["created", "duplicate_in_batch", "unavailable", "invalid"]);
+    expect(result.results[2]?.error_code).toBe("timeout");
+  });
+
+  it("does not call the API for blank input or an empty token", async () => {
+    let called = false;
+    const fetcher = async () => {
+      called = true;
+      return jsonResponse([]);
+    };
+
+    expect(() => registerResources("token", " \n\r\n", fetcher)).toThrow(ResourceApiError);
+    await expect(listResources("  ", fetcher)).rejects.toMatchObject({ status: 401 });
+    expect(called).toBe(false);
+  });
+
+  it("loads saved resources without caching them", async () => {
+    let requestInit;
+    const saved = await listResources("verified-session-token", async (_input, init) => {
+      requestInit = init;
+      return jsonResponse([resource]);
+    });
+
+    expect(saved).toEqual([resource]);
+    expect(requestInit?.cache).toBe("no-store");
+    expect(requestInit?.headers).toMatchObject({ Authorization: "Bearer verified-session-token" });
+  });
+
+  it("maps authentication, validation, server, and network failures", async () => {
+    for (const [status, expected] of [
+      [401, "expired"],
+      [422, "could not be accepted"],
+      [500, "could not complete"],
+    ]) {
+      await expect(listResources("token", async () => jsonResponse({}, status)))
+        .rejects.toThrow(expected);
+    }
+    await expect(listResources("token", async () => { throw new TypeError("offline"); }))
+      .rejects.toMatchObject({ status: null });
+  });
+});
