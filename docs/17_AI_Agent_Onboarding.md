@@ -10,7 +10,7 @@
 6. `skills/README.md` and the relevant skill(s) for the task.
 7. `.agents/rules/rules_of_code.md` plus any applicable `AGENTS.md` in the directory being changed. The frontend has `frontend/AGENTS.md`; read it before Next.js changes.
 
-Do not treat `docs/DEV_DOCS/implementation_plan.md` as active instructions. It is a marked historical snapshot. Do not treat proposed endpoints in `docs/03_API_Endpoints.md` or candidate schemas in `docs/04_Schemas.md` as implemented contracts.
+Historical planning snapshots are available in Git history. Do not treat proposed endpoints in `docs/03_API_Endpoints.md` or candidate schemas in `docs/04_Schemas.md` as implemented contracts.
 
 ## Authority map
 
