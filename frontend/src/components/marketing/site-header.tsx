@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { MobileNav } from "./mobile-nav";
 import { PodFlowMark } from "./icons";
 
@@ -34,6 +35,9 @@ export function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-4">
+          <Link href="/login" className="link-quiet text-sm font-medium">
+            Sign in
+          </Link>
           <a href="#waitlist" className="btn btn-primary hidden sm:inline-flex">
             Get early access
           </a>

@@ -4,7 +4,7 @@ import { useState, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PodFlowMark } from "@/components/marketing/icons";
-import type { DevPreviewSession } from "@/lib/dev-session";
+type DashboardIdentity = { isDev: boolean; displayName: string; displayEmail: string };
 import {
   OverviewIcon,
   KnowledgeIcon,
@@ -110,7 +110,7 @@ function SidebarContent({
   onSignOut,
   onLinkClick,
 }: {
-  session: DevPreviewSession;
+  session: DashboardIdentity;
   pathname: string;
   onSignOut: () => void;
   onLinkClick?: () => void;
@@ -148,7 +148,7 @@ function SidebarContent({
       {/* Footer: account + sign-out */}
       <div className="shrink-0 border-t border-line px-3 py-3">
         {/* Developer-preview badge */}
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-dashed border-amber-300 bg-amber-50 px-3 py-2">
+        {session.isDev && <div className="mb-3 flex items-center gap-2 rounded-lg border border-dashed border-amber-300 bg-amber-50 px-3 py-2">
           <span
             className="flex size-5 shrink-0 items-center justify-center rounded bg-amber-400 text-[9px] font-bold text-white"
             aria-hidden="true"
@@ -163,7 +163,7 @@ function SidebarContent({
               Mock session — not real auth
             </p>
           </div>
-        </div>
+        </div>}
 
         {/* Account row */}
         <div className="mb-2 flex items-center gap-2.5 rounded-lg px-2 py-2">
@@ -196,7 +196,7 @@ function SidebarContent({
           className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium text-muted transition-colors duration-150 hover:bg-paper hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           <SignOutIcon className="size-4 shrink-0" />
-          Sign out of preview
+          Sign out
         </button>
       </div>
     </div>
@@ -244,7 +244,7 @@ export function DashboardShell({
   onSignOut,
   children,
 }: {
-  session: DevPreviewSession;
+  session: DashboardIdentity;
   onSignOut: () => void;
   children: React.ReactNode;
 }) {

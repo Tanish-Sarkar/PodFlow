@@ -1,12 +1,12 @@
 {
-  "purpose": "Local development fixture only. This file does not create a Supabase Auth account or grant backend access.",
+  "purpose": "Local development fixture for the frontend preview sign-in. Does not create a Supabase Auth account or grant backend access.",
   "email": "dev@podflow.local",
   "password": "PodflowDevOnly-ChangeMe-2026",
   "display_name": "Dev User",
   "auth_provider": "supabase",
   "notes": [
-    "Use this identity only in a disposable local development environment.",
-    "Provision the same email and password in the local Supabase Auth instance before attempting password login.",
+    "The local frontend development server checks these credentials before opening the preview.",
+    "The preview does not issue a Supabase token or authorize protected backend APIs.",
     "Never use this password in a shared or production Supabase project."
   ]
 }

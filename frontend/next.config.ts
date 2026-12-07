@@ -43,7 +43,11 @@ function waitlistOrigin(): string | null {
  * When the authenticated app and API calls arrive, extend `connect-src` with the
  * API and Supabase origins deliberately rather than loosening the policy.
  */
-const connectSources = ["'self'", vitalsOrigin(), waitlistOrigin()].filter(Boolean).join(" ");
+function configuredOrigin(value: string | undefined): string | null {
+  try { return value ? new URL(value).origin : null; } catch { return null; }
+}
+
+const connectSources = ["'self'", vitalsOrigin(), waitlistOrigin(), configuredOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL), configuredOrigin(process.env.NEXT_PUBLIC_API_URL)].filter(Boolean).join(" ");
 
 const contentSecurityPolicy = [
   "default-src 'self'",

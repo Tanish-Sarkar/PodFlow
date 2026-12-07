@@ -7,7 +7,7 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-No frontend environment file is required for local development. Do not copy the repository-root `.env.example` into this directory: it contains server-side configuration and credentials placeholders. Set only browser-safe `NEXT_PUBLIC_*` values here when a specific frontend feature requires them.
+The public marketing page can run without frontend environment variables. Account sign-in requires the public Supabase settings described below. Do not copy the repository-root `.env.example` into this directory: it contains server-side configuration and credentials placeholders. Set only browser-safe `NEXT_PUBLIC_*` values here when a specific frontend feature requires them.
 
 Run `bun run lint`, `bun run typecheck`, and `bun run build` before review.
 
@@ -67,3 +67,13 @@ mobile navigation, honest product-status and waitlist messaging, example use cas
 `prefers-reduced-motion`, no-JavaScript visibility, metadata/JSON-LD and security
 headers. If Playwright's Chromium is not installed, use an installed browser:
 `$env:PW_CHANNEL="msedge"; bun run test:e2e`.
+
+### Developer preview sign-in
+
+In development, select Developer preview sign in on the sign-in page. The email and password are in `backend/data/user.json`. The preview session is tab-scoped and does not provide a Supabase token for protected backend APIs. The sign-in endpoint is available only from the local development frontend. Sign out or close the tab to clear the preview session.
+
+### Account sign-in
+
+Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in `frontend/.env.local`, and `NEXT_PUBLIC_API_URL` to the backend origin. Set backend `SUPABASE_URL` to the same project and `APP_URL` to the frontend origin for CORS. Use only a publishable key in the frontend; keep secret keys on the server. The backend also requires its configured database, migrations, restricted runtime role, and asymmetric Supabase signing keys.
+
+Use Sign in to create an account or log in. If email confirmation is enabled in Supabase, follow the confirmation link before signing in; add the frontend `/login` URL to the Supabase Auth redirect allow list. Sign out ends the Supabase session. The development preview remains available through its separate sign-in option and does not authenticate backend requests.
