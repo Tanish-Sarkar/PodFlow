@@ -40,6 +40,9 @@ class Settings(BaseSettings):
 
     # AI
     gemini_api_key: SecretStr | None = None
+    searxng_url: str | None = None
+    searxng_username: str | None = None
+    searxng_password: SecretStr | None = None
 
 
 def get_settings() -> Settings:

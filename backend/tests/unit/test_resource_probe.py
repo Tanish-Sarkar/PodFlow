@@ -18,6 +18,123 @@ def test_probe_restricts_scheme_and_port():
         _parse_probe_target("https://example.com:8443/")
 
 
+def test_title_parser_prefers_metadata_and_limits_length():
+    parser = resource_probe._TitleParser()
+    parser.feed('<title>Fallback</title><meta property="og:title" content="Article &amp; video">')
+    assert parser.title() == "Article & video"
+    parser = resource_probe._TitleParser()
+    parser.feed("<title>" + "x" * 600 + "</title>")
+    assert len(parser.title()) == 500
+
+
+def test_chunked_title_read_is_bounded():
+    async def run():
+        reader = asyncio.StreamReader()
+        body = b"<title>Example title</title>"
+        reader.feed_data(f"{len(body):x}\r\n".encode() + body + b"\r\n0\r\n\r\n")
+        reader.feed_eof()
+        return await resource_probe._read_title(reader, True)
+
+    assert asyncio.run(run()) == "Example title"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/watch?v=abcdefghijk",
+        "https://youtu.be/abcdefghijk",
+        "https://youtube.com/shorts/abcdefghijk",
+    ],
+)
+def test_youtube_video_uses_fixed_oembed_endpoint(monkeypatch, url):
+    requests = []
+
+    async def request(target):
+        requests.append(target)
+        return 200, None, "Video title"
+
+    monkeypatch.setattr(resource_probe, "_request_once", request)
+    assert asyncio.run(resource_probe.check_url_available(url)) == "Video title"
+    assert requests[0].startswith("https://www.youtube.com/oembed?")
+    assert "abcdefghijk" in requests[0]
+
+
+def test_youtube_lookalike_host_is_not_rewritten():
+    url = "https://youtube.com.attacker.example/watch?v=abcdefghijk"
+    assert resource_probe._youtube_oembed_url(url) is None
+
+
+def test_youtube_json_metadata_is_read():
+    async def run():
+        reader = asyncio.StreamReader()
+        reader.feed_data(b'{"title":"A video & its title"}')
+        reader.feed_eof()
+        return await resource_probe._read_title(reader, False, json_metadata=True)
+
+    assert asyncio.run(run()) == "A video & its title"
+
+
+def test_challenge_header_is_not_treated_as_available(monkeypatch):
+    async def public_addresses(hostname, port):
+        return ["93.184.216.34"]
+
+    class FakeWriter:
+        def write(self, _data):
+            pass
+
+        async def drain(self):
+            pass
+
+        def close(self):
+            pass
+
+        async def wait_closed(self):
+            pass
+
+    async def connect(*args, **kwargs):
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"HTTP/1.1 200 OK\r\ncf-mitigated: challenge\r\n\r\n")
+        reader.feed_eof()
+        return reader, FakeWriter()
+
+    monkeypatch.setattr(resource_probe, "_public_addresses", public_addresses)
+    monkeypatch.setattr(resource_probe.asyncio, "open_connection", connect)
+    with pytest.raises(ProbeFailure, match="site_challenge"):
+        asyncio.run(resource_probe.check_url_available("http://example.com/"))
+
+
+def test_browser_check_title_is_not_saved_as_article_title(monkeypatch):
+    async def public_addresses(hostname, port):
+        return ["93.184.216.34"]
+
+    class FakeWriter:
+        def write(self, _data):
+            pass
+
+        async def drain(self):
+            pass
+
+        def close(self):
+            pass
+
+        async def wait_closed(self):
+            pass
+
+    async def connect(*args, **kwargs):
+        reader = asyncio.StreamReader()
+        reader.feed_data(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n"
+            b"<title>A quick browser check, then you\xe2\x80\x99re on your way.</title>"
+        )
+        reader.feed_eof()
+        return reader, FakeWriter()
+
+    monkeypatch.setattr(resource_probe, "_public_addresses", public_addresses)
+    monkeypatch.setattr(resource_probe.asyncio, "open_connection", connect)
+    with pytest.raises(ProbeFailure, match="site_challenge"):
+        asyncio.run(resource_probe.check_url_available("http://example.com/"))
+
+
 def test_probe_rejects_private_dns_answers(monkeypatch):
     async def getaddrinfo(*args, **kwargs):
         return [

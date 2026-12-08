@@ -8,9 +8,10 @@ All routes below use `/api/v1`. Private routes require a verified Supabase asymm
 | --- | --- | --- | --- | --- | --- |
 | `GET /auth/me` | Bootstrap profile idempotently and return it | JWT | none → `ProfileRead` | verified JWT subject | Implemented; requires reviewed/applied profile INSERT grant migration |
 | `POST /resources` | Availability-check and register one URL | JWT | `ResourceCreate` → `ResourceRead` | JWT owner | Synchronous; upload returns 501 |
-| `POST /resources/batch` | Validate, availability-check, deduplicate, and register pasted URLs | JWT | multiline `text` → per-line outcomes | JWT owner | Synchronous; bounded SSRF-safe probe; no extraction |
+| `POST /resources/batch` | Validate, availability-check, deduplicate, and register pasted URLs | JWT | multiline `text` → per-line outcomes | JWT owner | A browser challenge permits registration with `availability_unverified`; optional indexed title lookup is best effort. No content extraction. |
 | `GET /resources` | Paginated resource metadata | JWT | `limit`, `offset` → `ResourceRead[]` | owner filter | Persistence-only |
 | `GET /resources/{id}` | Read resource metadata | JWT | none → `ResourceRead` | owner filter | Persistence-only |
+| `POST /resources/{id}/refresh-title` | Retry a saved URL's title | JWT | none → `ResourceRead` | owner filter | Keeps the current title if lookup fails |
 | `DELETE /resources/{id}` | Delete owned resource metadata | JWT | none → 204 | owner filter | Persistence-only |
 | `GET /artifacts` | Paginated artifacts with latest version | JWT | `limit`, `offset` → `ArtifactRead[]` | owner filter | Persistence-only |
 | `POST /artifacts` | Create manual artifact and version 1 | JWT | `ArtifactCreate` → `ArtifactRead` | JWT owner | Persistence-only JSONB write |
@@ -32,6 +33,10 @@ All routes below use `/api/v1`. Private routes require a verified Supabase asymm
 | `GET /health/ready` | Database readiness check | None | none → `HealthResponse` | n/a | Implemented |
 
 Processing run creation/status, retrieval, assistant answers/citations, Storage uploads, generated presentations, exports, newsletters, and integrations are deferred: the repository has no corresponding worker, retrieval/LLM, Storage, renderer, or exporter service. These routes must not be interpreted as operational. Vector dimensions and retrieval remain undecided.
+
+For sites returning a browser verification challenge, `SEARXNG_URL` optionally enables a server-side SearXNG title lookup. The backend sends only query-free URL origins and paths and accepts only exact origin and path matches. Without a configured service or matching indexed page the URL is still registered with no title and its availability is unverified. This lookup does not grant access to, or extract, the page content.
+
+The local development instance uses the ignored `tmp/searxng/compose.yml` and is bound to `127.0.0.1:8088`. Start it with `docker compose -f tmp/searxng/compose.yml up -d`. The optional ngrok tunnel is protected by the local, ignored `tmp/searxng/ngrok-policy.yml`; never commit or publish that file. A backend deployed on another host needs its own HTTPS `SEARXNG_URL` and corresponding `SEARXNG_USERNAME` and `SEARXNG_PASSWORD` secrets. The tunnel and local computer must remain running, and upstream search providers may rate-limit or omit results.
 
 `DATABASE_URL` is the restricted `podflow_app` runtime login; `ALEMBIC_DATABASE_URL` is migration-only and is not part of FastAPI `Settings`. A forward migration validates the runtime login's role flags/table ownership and grants membership in `podflow_runtime`; API transactions then switch role and set the verified subject transaction-locally. A preceding additive migration grants profile INSERT and conversation-attachment DELETE. Neither migration has been applied to Supabase. Shares use a fixed 24-hour TTL; every resolution returns only the snapshot and has browser/proxy/CDN no-store headers. Uvicorn access logs redact the bearer token path segment. Other infrastructure access logs must independently be configured to redact the `/api/v1/shares/{token}` segment.
 

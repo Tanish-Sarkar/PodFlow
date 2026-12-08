@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -48,6 +48,7 @@ from podflow.schemas.database import (
 )
 from podflow.security.presentation_shares import generate_share_token
 from podflow.security.resource_probe import ProbeFailure, check_url_available
+from podflow.security.title_search import search_indexed_title
 
 router = APIRouter(prefix="/api/v1", tags=["workflows"])
 private_router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -100,11 +101,11 @@ async def _resource_for_url(db: AsyncSession, owner_id: uuid.UUID, url: str) -> 
 
 
 async def _insert_url_resource(
-    db: AsyncSession, owner_id: uuid.UUID, url: str
+    db: AsyncSession, owner_id: uuid.UUID, url: str, title: str | None = None
 ) -> tuple[Resource, bool]:
     statement = (
         pg_insert(Resource)
-        .values(owner_id=owner_id, kind="url", submitted_url=url, metadata_json={})
+        .values(owner_id=owner_id, kind="url", submitted_url=url, title=title, metadata_json={})
         .on_conflict_do_nothing(
             index_elements=[Resource.owner_id, Resource.submitted_url],
             index_where=Resource.kind == "url",
@@ -139,10 +140,12 @@ async def create_resource(
     if existing:
         return existing
     try:
-        await check_url_available(url)
+        title = await check_url_available(url)
     except ProbeFailure as exc:
-        raise HTTPException(422, f"URL unavailable: {exc.code}") from exc
-    resource, _ = await _insert_url_resource(db, user.auth_user_id, url)
+        if exc.code != "site_challenge":
+            raise HTTPException(422, f"URL unavailable: {exc.code}") from exc
+        title = await search_indexed_title(url)
+    resource, _ = await _insert_url_resource(db, user.auth_user_id, url, title)
     return resource
 
 
@@ -211,15 +214,22 @@ async def create_resources_batch(
             candidates.append((line_number, url))
 
     probe_results: dict[int, str | None] = {}
+    titles: dict[int, str | None] = {}
+    unverified: set[int] = set()
 
     async def probe(line_number: int, url: str) -> None:
-        try:
-            async with semaphore:
-                await check_url_available(url)
-        except ProbeFailure as exc:
-            probe_results[line_number] = exc.code
-        else:
-            probe_results[line_number] = None
+        async with semaphore:
+            try:
+                titles[line_number] = await check_url_available(url)
+            except ProbeFailure as exc:
+                if exc.code == "site_challenge":
+                    unverified.add(line_number)
+                    titles[line_number] = await search_indexed_title(url)
+                    probe_results[line_number] = None
+                else:
+                    probe_results[line_number] = exc.code
+            else:
+                probe_results[line_number] = None
 
     await asyncio.gather(*(probe(number, url) for number, url in candidates))
     for line_number, url in candidates:
@@ -232,12 +242,15 @@ async def create_resources_batch(
                 error_code=error_code,
             )
             continue
-        resource, created = await _insert_url_resource(db, user.auth_user_id, url)
+        resource, created = await _insert_url_resource(
+            db, user.auth_user_id, url, titles[line_number]
+        )
         outcomes[line_number] = ResourceBatchItem(
             line_number=line_number,
             submitted_url=url,
             status="created" if created else "already_exists",
             resource=ResourceRead.model_validate(resource),
+            error_code="availability_unverified" if line_number in unverified else None,
         )
     for line_number, outcome in tuple(outcomes.items()):
         if outcome.status == "duplicate_in_batch":
@@ -287,6 +300,38 @@ async def get_resource(
         select(Resource).where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
     )
     return _not_found(result.scalar_one_or_none(), "Resource")
+
+
+@private_router.post("/resources/{resource_id}/refresh-title", response_model=ResourceRead)
+async def refresh_resource_title(
+    resource_id: uuid.UUID,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Resource:
+    result = await db.execute(
+        select(Resource).where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
+    )
+    resource = _not_found(result.scalar_one_or_none(), "Resource")
+    if resource.kind != "url" or not resource.submitted_url:
+        raise HTTPException(422, "This resource does not have a URL")
+    try:
+        url = _normalize_resource_url(resource.submitted_url)
+        title = await check_url_available(url)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid URL") from exc
+    except ProbeFailure as exc:
+        if exc.code != "site_challenge":
+            raise HTTPException(422, "Unable to retrieve title") from exc
+        title = await search_indexed_title(url)
+    if not title:
+        return resource
+    updated = await db.execute(
+        update(Resource)
+        .where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
+        .values(title=title)
+        .returning(Resource)
+    )
+    return _not_found(updated.scalar_one_or_none(), "Resource")
 
 
 @private_router.get("/artifacts", response_model=list[ArtifactRead])

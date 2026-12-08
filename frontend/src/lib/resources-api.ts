@@ -40,12 +40,18 @@ export function duplicateNotice(results: ResourceOutcome[]): string | null {
 export function describeResourceOutcome(outcome: ResourceOutcome): string {
   switch (outcome.status) {
     case "created":
+      if (outcome.error_code === "availability_unverified") {
+        return "Registered; site access not verified";
+      }
       return "Registered";
     case "already_exists":
       return "Already registered";
     case "duplicate_in_batch":
       return `Duplicate in this list${outcome.duplicate_of_line ? ` (line ${outcome.duplicate_of_line})` : ""}`;
     case "unavailable":
+      if (outcome.error_code === "site_challenge") {
+        return "Site requires a browser check; not registered";
+      }
       return outcome.error_code === "timeout"
         ? "Unreachable, not registered (timed out)"
         : "Unreachable, not registered";
@@ -53,6 +59,32 @@ export function describeResourceOutcome(outcome: ResourceOutcome): string {
       return outcome.error_code === "invalid_port"
         ? "Invalid URL, not registered (unsupported port)"
         : "Invalid URL, not registered";
+  }
+}
+
+export function resourceDisplayTitle(resource: Resource): string {
+  const normalized = resource.title?.toLocaleLowerCase().replaceAll("’", "'").replace(/\.$/, "");
+  if (normalized === "a quick browser check, then you're on your way") {
+    return "Title unavailable";
+  }
+  return resource.title ?? (resource.kind === "url" ? "Title unavailable" : "Uploaded file");
+}
+
+export function resourceFaviconUrl(resource: Resource): string | null {
+  if (resource.kind !== "url" || !resource.submitted_url) return null;
+  try {
+    const url = new URL(resource.submitted_url);
+    const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+    // Only public-looking hostnames are used for a browser-side image request.
+    // Numeric and local names are excluded to avoid requests to local services.
+    if (url.protocol !== "https:" || url.port || url.username || url.password ||
+        !hostname.includes(".") || hostname.endsWith(".local") ||
+        hostname.endsWith(".localhost") || /^[\d.]+$/.test(hostname) || hostname.includes(":")) {
+      return null;
+    }
+    return `${url.origin}/favicon.ico`;
+  } catch {
+    return null;
   }
 }
 
@@ -131,6 +163,10 @@ export function listResources(accessToken: string, fetcher?: Fetcher): Promise<R
 
 export function deleteResource(accessToken: string, resourceId: string, fetcher?: Fetcher): Promise<void> {
   return request<void>(`/resources/${encodeURIComponent(resourceId)}`, accessToken, { method: "DELETE" }, fetcher);
+}
+
+export function refreshResourceTitle(accessToken: string, resourceId: string, fetcher?: Fetcher): Promise<Resource> {
+  return request<Resource>(`/resources/${encodeURIComponent(resourceId)}/refresh-title`, accessToken, { method: "POST" }, fetcher);
 }
 
 export function registerResources(

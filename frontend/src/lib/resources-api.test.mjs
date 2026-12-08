@@ -7,6 +7,9 @@ import {
   splitResourceLines,
   describeResourceOutcome,
   duplicateNotice,
+  resourceDisplayTitle,
+  resourceFaviconUrl,
+  refreshResourceTitle,
 } from "./resources-api";
 
 const resource = {
@@ -27,6 +30,19 @@ function jsonResponse(value, status = 200) {
 }
 
 describe("resource API client", () => {
+  it("uses only the HTTPS origin for website favicons", () => {
+    expect(resourceFaviconUrl({ ...resource, submitted_url: "https://example.com/article?private=value" }))
+      .toBe("https://example.com/favicon.ico");
+    expect(resourceFaviconUrl({ ...resource, submitted_url: "https://127.0.0.1/" })).toBeNull();
+    expect(resourceFaviconUrl({ ...resource, submitted_url: "https://host.local/" })).toBeNull();
+    expect(resourceFaviconUrl({ ...resource, submitted_url: "http://example.com/" })).toBeNull();
+    expect(resourceFaviconUrl({ ...resource, kind: "upload" })).toBeNull();
+  });
+  it("does not display a browser-check page as a saved resource title", () => {
+    expect(resourceDisplayTitle({ ...resource, title: "A quick browser check, then you’re on your way." }))
+      .toBe("Title unavailable");
+    expect(resourceDisplayTitle({ ...resource, title: "An actual article" })).toBe("An actual article");
+  });
   it("distinguishes saved URLs from repeated lines without claiming an unavailable URL was saved", () => {
     expect(duplicateNotice([{ status: "unavailable" }, { status: "duplicate_in_batch" }]))
       .toBe("1 URL is repeated in your list.");
@@ -52,6 +68,8 @@ describe("resource API client", () => {
       ...extras,
     });
     expect(describeResourceOutcome(outcome("created"))).toBe("Registered");
+    expect(describeResourceOutcome(outcome("created", { error_code: "availability_unverified" })))
+      .toBe("Registered; site access not verified");
     expect(describeResourceOutcome(outcome("already_exists"))).toBe("Already registered");
     expect(describeResourceOutcome(outcome("duplicate_in_batch", { duplicate_of_line: 2 })))
       .toBe("Duplicate in this list (line 2)");
@@ -108,6 +126,19 @@ describe("resource API client", () => {
     expect(saved).toEqual([resource]);
     expect(requestInit?.cache).toBe("no-store");
     expect(requestInit?.headers).toMatchObject({ Authorization: "Bearer verified-session-token" });
+  });
+
+  it("refreshes a saved resource title with the session", async () => {
+    let init;
+    const updated = { ...resource, title: "Article title" };
+    const result = await refreshResourceTitle("token", resource.id, async (input, options) => {
+      expect(String(input)).toEndWith(`/api/v1/resources/${resource.id}/refresh-title`);
+      init = options;
+      return jsonResponse(updated);
+    });
+    expect(result.title).toBe("Article title");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ Authorization: "Bearer token" });
   });
 
   it("deletes a resource with the session and accepts the empty 204 response", async () => {

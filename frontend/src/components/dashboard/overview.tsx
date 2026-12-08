@@ -10,9 +10,12 @@ import {
 import {
   listResources,
   deleteResource,
+  refreshResourceTitle,
   registerResources,
   splitResourceLines,
   describeResourceOutcome,
+  resourceDisplayTitle,
+  resourceFaviconUrl,
   duplicateNotice as describeDuplicates,
   ResourceApiError,
   type Resource,
@@ -169,7 +172,7 @@ function ResourceEntryPanel({
         <div className="mt-3 flex items-center justify-between gap-3">
           <p className="text-[12px] text-muted">
             <LinkIcon className="mr-1 inline size-3.5 align-middle" />
-            Registration checks availability. It does not process page content.
+            Registration checks availability and reads the page title when available. It does not extract content.
           </p>
           <button
             type="submit"
@@ -210,6 +213,20 @@ function ResourceEntryPanel({
 // ---------------------------------------------------------------------------
 // Persisted resource list
 // ---------------------------------------------------------------------------
+function ResourceIcon({ resource }: { resource: Resource }) {
+  const [failed, setFailed] = useState(false);
+  const favicon = resourceFaviconUrl(resource);
+  return (
+    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-100 text-sky-600" aria-hidden="true">
+      {favicon && !failed ? (
+        // Favicons come directly from the source site and can be ICO, PNG, or SVG.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={favicon} alt="" referrerPolicy="no-referrer" className="size-5 object-contain" onError={() => setFailed(true)} />
+      ) : resource.kind === "url" ? <ArticleIcon className="size-4" /> : <DocumentIcon className="size-4" />}
+    </div>
+  );
+}
+
 function ResourceList({
   resources,
   state,
@@ -219,6 +236,9 @@ function ResourceList({
   removeError,
   onRemove,
   registrationPending,
+  refreshingId,
+  refreshMessage,
+  onRefreshTitle,
 }: {
   resources: Resource[];
   state: "loading" | "ready" | "error" | "auth_required";
@@ -228,6 +248,9 @@ function ResourceList({
   removeError: string | null;
   onRemove: (resourceId: string) => void;
   registrationPending: boolean;
+  refreshingId: string | null;
+  refreshMessage: string | null;
+  onRefreshTitle: (resourceId: string) => void;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   return (
@@ -249,29 +272,33 @@ function ResourceList({
       </div>}
       {state === "ready" && resources.length === 0 && <p className="p-5 text-[13px] text-muted">No resources registered yet. Add URLs above to get started.</p>}
       {removeError && <p role="alert" className="px-5 pt-3 text-[13px] text-red-600">{removeError}</p>}
+      {refreshMessage && <p role="status" className="px-5 pt-3 text-[13px] text-muted">{refreshMessage}</p>}
       {state === "ready" && resources.length > 0 && <ul role="list" className="divide-y divide-line">
         {resources.map((resource) => (
           <li key={resource.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5 transition-colors hover:bg-paper">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-100 text-sky-600">
-              {resource.kind === "url" ? <ArticleIcon className="size-4" /> : <DocumentIcon className="size-4" />}
-            </div>
+            <ResourceIcon resource={resource} />
             <div className="min-w-0 flex-1 basis-40">
-              <p className="truncate text-[14px] font-medium text-ink">{resource.title ?? resource.submitted_url ?? "Uploaded file"}</p>
+              <p className="truncate text-[14px] font-medium text-ink">{resourceDisplayTitle(resource)}</p>
               {resource.submitted_url && <p className="truncate text-[12px] text-muted">{resource.submitted_url}</p>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <time className="text-[11px] text-muted" dateTime={resource.created_at}>{new Date(resource.created_at).toLocaleDateString()}</time>
               <span className="rounded-full bg-evidence-tint px-2.5 py-0.5 text-[11px] font-semibold text-evidence">Registered</span>
+              {resource.kind === "url" && resourceDisplayTitle(resource) === "Title unavailable" && (
+                <button type="button" disabled={refreshingId !== null || removingId !== null || registrationPending} onClick={() => onRefreshTitle(resource.id)} className="btn btn-secondary text-sm disabled:opacity-60" aria-label={`Refresh title for ${resource.submitted_url}`}>
+                  {refreshingId === resource.id ? "Checking title…" : "Refresh title"}
+                </button>
+              )}
               {confirmId === resource.id ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[12px] text-muted">Remove permanently?</span>
-                  <button type="button" disabled={removingId !== null || registrationPending} onClick={() => onRemove(resource.id)} className="btn btn-secondary text-sm disabled:opacity-60" aria-label={`Confirm removal of ${resource.title ?? resource.submitted_url ?? "resource"}`}>
+                  <button type="button" disabled={removingId !== null || registrationPending || refreshingId !== null} onClick={() => onRemove(resource.id)} className="btn btn-secondary text-sm disabled:opacity-60" aria-label={`Confirm removal of ${resource.title ?? resource.submitted_url ?? "resource"}`}>
                     {removingId === resource.id ? "Removing…" : "Confirm"}
                   </button>
                   <button type="button" disabled={removingId !== null} onClick={() => setConfirmId(null)} className="btn btn-secondary text-sm">Cancel</button>
                 </div>
               ) : (
-                <button type="button" disabled={removingId !== null || registrationPending} onClick={() => setConfirmId(resource.id)} className="btn btn-secondary text-sm disabled:opacity-60" aria-label={`Remove ${resource.title ?? resource.submitted_url ?? "resource"}`}>
+                <button type="button" disabled={removingId !== null || registrationPending || refreshingId !== null} onClick={() => setConfirmId(resource.id)} className="btn btn-secondary text-sm disabled:opacity-60" aria-label={`Remove ${resource.title ?? resource.submitted_url ?? "resource"}`}>
                   Remove
                 </button>
               )}
@@ -458,6 +485,8 @@ export function DashboardOverview({
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
+  const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
 
   const loadSavedResources = useCallback(async () => {
     if (!accessToken) {
@@ -546,6 +575,25 @@ export function DashboardOverview({
     }
   }
 
+  async function handleRefreshTitle(resourceId: string) {
+    if (!accessToken || refreshingId) return;
+    setRefreshingId(resourceId);
+    setRefreshMessage(null);
+    try {
+      const updated = await refreshResourceTitle(accessToken, resourceId);
+      setResources((current) => current.map((item) => item.id === resourceId ? updated : item));
+      setRefreshMessage(resourceDisplayTitle(updated) === "Title unavailable"
+        ? "No title was found. You can try again later." : "Resource title updated.");
+    } catch (error) {
+      setRefreshMessage(error instanceof Error ? error.message : "Could not refresh the title.");
+      if (error instanceof ResourceApiError && (error.status === 401 || error.status === 403)) {
+        setLoadState("auth_required");
+      }
+    } finally {
+      setRefreshingId(null);
+    }
+  }
+
   const visibleLoadState = accessToken ? loadState : "auth_required";
 
   return (
@@ -570,7 +618,7 @@ export function DashboardOverview({
       />
 
       {/* Resource list */}
-      <ResourceList resources={resources} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} removingId={removingId} removeError={removeError} onRemove={(id) => void handleRemove(id)} registrationPending={isSubmitting} />
+      <ResourceList resources={resources} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} removingId={removingId} removeError={removeError} onRemove={(id) => void handleRemove(id)} registrationPending={isSubmitting} refreshingId={refreshingId} refreshMessage={refreshMessage} onRefreshTitle={(id) => void handleRefreshTitle(id)} />
 
       {/* Knowledge artifacts */}
       <ArtifactsSection />

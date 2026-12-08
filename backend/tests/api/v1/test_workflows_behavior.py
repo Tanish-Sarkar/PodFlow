@@ -223,6 +223,94 @@ def test_batch_registration_reports_created_and_same_paste_duplicate(monkeypatch
     assert user.auth_user_id in db.statements[0].compile().params.values()
 
 
+def test_batch_registration_saves_the_title_returned_by_the_probe(monkeypatch):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(), owner_id=owner_id, kind="url", submitted_url="https://example.com/",
+        title="Article title", metadata_json={}, created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db = FakeSession([
+        FakeResult(scalars=[]), FakeResult(scalar=resource.id), FakeResult(scalar=resource)
+    ])
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+
+    async def probe(url):
+        return "Article title"
+
+    monkeypatch.setattr(workflows, "check_url_available", probe)
+    result = run_sync(workflows.create_resources_batch(
+        ResourceBatchCreate(text="https://example.com"), user, db
+    ))
+    assert db.statements[1].compile().params["title"] == "Article title"
+    assert result.results[0].resource.title == "Article title"
+
+
+@pytest.mark.parametrize("found_title", ["Indexed article", None])
+def test_batch_registration_saves_challenged_url_with_unverified_status(monkeypatch, found_title):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(), owner_id=owner_id, kind="url", submitted_url="https://example.com/",
+        title=found_title, metadata_json={}, created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db = FakeSession([
+        FakeResult(scalars=[]), FakeResult(scalar=resource.id), FakeResult(scalar=resource)
+    ])
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+
+    async def probe(url):
+        raise ProbeFailure("site_challenge")
+
+    async def search(url):
+        return found_title
+
+    monkeypatch.setattr(workflows, "check_url_available", probe)
+    monkeypatch.setattr(workflows, "search_indexed_title", search)
+    result = run_sync(workflows.create_resources_batch(
+        ResourceBatchCreate(text="https://example.com"), user, db
+    ))
+    assert result.results[0].status == "created"
+    assert result.results[0].error_code == "availability_unverified"
+    assert result.results[0].resource.title == found_title
+
+
+def test_refresh_title_rejects_unowned_resource_without_probing(monkeypatch):
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+    db = FakeSession([FakeResult(scalar=None)])
+
+    async def unexpected_probe(url):
+        pytest.fail("unowned URL was probed")
+
+    monkeypatch.setattr(workflows, "check_url_available", unexpected_probe)
+    with pytest.raises(HTTPException) as result:
+        run_sync(workflows.refresh_resource_title(uuid.uuid4(), user, db))
+    assert result.value.status_code == 404
+    assert user.auth_user_id in db.statements[0].compile().params.values()
+
+
+def test_refresh_title_uses_index_for_challenged_owned_url(monkeypatch):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(), owner_id=owner_id, kind="url", submitted_url="https://example.com/",
+        title=None, metadata_json={}, created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
+    )
+    db = FakeSession([FakeResult(scalar=resource), FakeResult(scalar=resource)])
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+
+    async def probe(url):
+        raise ProbeFailure("site_challenge")
+
+    async def search(url):
+        return "Indexed title"
+
+    monkeypatch.setattr(workflows, "check_url_available", probe)
+    monkeypatch.setattr(workflows, "search_indexed_title", search)
+    run_sync(workflows.refresh_resource_title(resource.id, user, db))
+    assert db.statements[1].compile().params["title"] == "Indexed title"
+    assert owner_id in db.statements[1].compile().params.values()
+
+
 def test_batch_registration_preserves_partial_results_and_original_line_numbers(monkeypatch):
     owner_id = uuid.uuid4()
     resource = Resource(
