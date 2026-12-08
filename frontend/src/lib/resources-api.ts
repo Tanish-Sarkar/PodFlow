@@ -28,6 +28,15 @@ export interface ResourceBatchResponse {
   results: ResourceOutcome[];
 }
 
+export function duplicateNotice(results: ResourceOutcome[]): string | null {
+  const saved = results.filter((result) => result.status === "already_exists").length;
+  const repeated = results.filter((result) => result.status === "duplicate_in_batch").length;
+  const messages: string[] = [];
+  if (saved) messages.push(`${saved} ${saved === 1 ? "URL is" : "URLs are"} already registered.`);
+  if (repeated) messages.push(`${repeated} ${repeated === 1 ? "URL is" : "URLs are"} repeated in your list.`);
+  return messages.length ? messages.join(" ") : null;
+}
+
 export function describeResourceOutcome(outcome: ResourceOutcome): string {
   switch (outcome.status) {
     case "created":

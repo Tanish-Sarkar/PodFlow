@@ -6,6 +6,7 @@ import {
   ResourceApiError,
   splitResourceLines,
   describeResourceOutcome,
+  duplicateNotice,
 } from "./resources-api";
 
 const resource = {
@@ -26,6 +27,13 @@ function jsonResponse(value, status = 200) {
 }
 
 describe("resource API client", () => {
+  it("distinguishes saved URLs from repeated lines without claiming an unavailable URL was saved", () => {
+    expect(duplicateNotice([{ status: "unavailable" }, { status: "duplicate_in_batch" }]))
+      .toBe("1 URL is repeated in your list.");
+    expect(duplicateNotice([{ status: "already_exists" }, { status: "duplicate_in_batch" }]))
+      .toBe("1 URL is already registered. 1 URL is repeated in your list.");
+    expect(duplicateNotice([{ status: "created" }])).toBeNull();
+  });
   it("keeps original line numbers and ignores blank lines", () => {
     expect(splitResourceLines(" \r\nhttps://example.com\n\n  not a url  ")).toEqual([
       { lineNumber: 2, value: "https://example.com" },

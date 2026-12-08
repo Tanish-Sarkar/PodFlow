@@ -13,6 +13,7 @@ import {
   registerResources,
   splitResourceLines,
   describeResourceOutcome,
+  duplicateNotice as describeDuplicates,
   ResourceApiError,
   type Resource,
   type ResourceOutcome,
@@ -456,6 +457,7 @@ export function DashboardOverview({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
 
   const loadSavedResources = useCallback(async () => {
     if (!accessToken) {
@@ -507,9 +509,11 @@ export function DashboardOverview({
     setIsSubmitting(true);
     setRequestError(null);
     setOutcomes([]);
+    setDuplicateNotice(null);
     try {
       const response = await registerResources(accessToken, text);
       setOutcomes(response.results);
+      setDuplicateNotice(describeDuplicates(response.results));
       await loadSavedResources();
       return true;
     } catch (error) {
@@ -546,6 +550,12 @@ export function DashboardOverview({
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      {duplicateNotice && (
+        <div role="status" aria-live="polite" className="fixed bottom-4 right-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border border-line bg-surface p-4 text-sm text-ink shadow-lg">
+          <span>{duplicateNotice}</span>
+          <button type="button" onClick={() => setDuplicateNotice(null)} aria-label="Dismiss notification" className="rounded-md px-2 py-1 text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">×</button>
+        </div>
+      )}
       {/* Page header */}
       <StatsBar name={displayName} resourceCount={visibleLoadState === "ready" ? resources.length : null} />
 
