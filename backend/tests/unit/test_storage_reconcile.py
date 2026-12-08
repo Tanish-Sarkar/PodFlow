@@ -1,0 +1,90 @@
+import asyncio
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from podflow.storage import reconcile
+
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+class Result:
+    def __init__(self, value):
+        self.value = value
+
+    def scalar_one(self):
+        return self.value
+
+    def scalar_one_or_none(self):
+        return self.value
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self.value
+
+
+class Session:
+    def __init__(self, results):
+        self.results = iter(results)
+
+    async def execute(self, statement):
+        return Result(next(self.results))
+
+    async def flush(self):
+        pass
+
+
+def operation():
+    return SimpleNamespace(
+        id=uuid.uuid4(), storage_path="owner/file", created_at=NOW - timedelta(hours=1),
+        status="pending", attempt_count=0, last_error_code=None,
+    )
+
+
+def test_dry_run_and_referenced_objects_never_delete(monkeypatch):
+    async def unexpected(*args):
+        pytest.fail("Storage must not be touched")
+
+    monkeypatch.setattr(reconcile, "storage_request", unexpected)
+    item = operation()
+    dry_run = Session([True, NOW, [item], None, None])
+    result = asyncio.run(reconcile.retry_pending_deletions(dry_run, "", apply=False))
+    assert result == {"pending": 1, "eligible": 1, "removed": 0, "failed": 0}
+    referenced = Session([True, NOW, [item], uuid.uuid4(), None])
+    result = asyncio.run(
+        reconcile.retry_pending_deletions(referenced, "Bearer token", apply=True)
+    )
+    assert result["eligible"] == 0 and item.status == "pending"
+
+
+def test_eligible_delete_succeeds_or_remains_pending(monkeypatch):
+    async def removed(*args):
+        return None
+
+    item = operation()
+    monkeypatch.setattr(reconcile, "storage_request", removed)
+    result = asyncio.run(reconcile.retry_pending_deletions(
+        Session([True, NOW, [item], None, None]), "Bearer token", apply=True
+    ))
+    assert result["removed"] == 1 and item.status == "completed"
+
+    async def failed(*args):
+        raise HTTPException(502, "Storage unavailable")
+
+    item = operation()
+    monkeypatch.setattr(reconcile, "storage_request", failed)
+    result = asyncio.run(reconcile.retry_pending_deletions(
+        Session([True, NOW, [item], None, None]), "Bearer token", apply=True
+    ))
+    assert result["failed"] == 1 and item.status == "pending"
+    assert item.last_error_code == "storage_request_failed"
+
+
+def test_rejects_database_role_without_global_visibility():
+    with pytest.raises(PermissionError):
+        asyncio.run(reconcile.retry_pending_deletions(Session([False]), ""))

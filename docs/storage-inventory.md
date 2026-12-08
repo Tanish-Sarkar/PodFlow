@@ -12,3 +12,13 @@ does not establish that the underlying bytes are present. Compare repeated inven
 investigate the associated resource and upload activity, and recheck exact references
 before taking any recovery action. Remove objects through the Storage API after the
 durable recovery workflow is available. Never alter `storage.objects` directly.
+
+To inspect pending deletion intents, set `PODFLOW_RECOVERY_DATABASE_URL` to an
+authorized database connection with visibility across owners, then run
+`uv run python scripts/retry_storage_deletions.py` from `backend/`. This defaults
+to a dry run and prints counts. To retry eligible deletions, provide an authorized
+Storage bearer token in `PODFLOW_RECOVERY_STORAGE_TOKEN` and add `--apply`.
+Keep both credentials private and configure the ordinary Supabase URL and API key.
+The command skips keys referenced by resources, pending uploads, recent upload leases,
+and deletion intents less than ten minutes old. A failed or ambiguous Storage response
+leaves the deletion pending for investigation or another retry.

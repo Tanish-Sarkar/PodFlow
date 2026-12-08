@@ -4,6 +4,7 @@ import asyncio
 import os
 import sys
 import uuid
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 import pytest
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from podflow.persistence.db.models.knowledge import Resource
 from podflow.persistence.db.models.storage_operation import StorageOperation
+from podflow.storage import reconcile
 from podflow.storage.operations import (
     complete_deletion,
     finalize_upload,
@@ -107,6 +109,59 @@ def test_concurrent_uploads_share_intent_and_finalize_once():
                 operation = await prepare_deletion(session, owner, second_id)
                 assert operation.storage_path == shared_path
                 await session.commit()
+        finally:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("DELETE FROM public.resources WHERE owner_id=:id"), {"id": owner}
+                )
+                await connection.execute(text("DELETE FROM auth.users WHERE id=:id"), {"id": owner})
+            await engine.dispose()
+
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(verify())
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Requires an explicitly disposable local database")
+def test_reconciler_skips_referenced_object(monkeypatch):
+    assert urlsplit(DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+    deleted = []
+
+    async def remove(method, path, token):
+        deleted.append(path)
+
+    monkeypatch.setattr(reconcile, "storage_request", remove)
+
+    async def verify():
+        engine = create_async_engine(DATABASE_URL)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        owner = uuid.uuid4()
+        old = datetime.now(UTC) - timedelta(hours=1)
+        safe_path = f"{owner}/safe"
+        referenced_path = f"{owner}/referenced"
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": owner}
+                )
+            async with sessions.begin() as session:
+                session.add(Resource(
+                    id=uuid.uuid4(), owner_id=owner, kind="upload", title="referenced.md",
+                    metadata_json={"storage_path": referenced_path},
+                ))
+                session.add_all([
+                    StorageOperation(
+                        id=uuid.uuid4(), owner_id=owner, kind="delete", status="pending",
+                        storage_path=path, created_at=old,
+                    )
+                    for path in [safe_path, referenced_path]
+                ])
+            async with sessions.begin() as session:
+                counts = await reconcile.retry_pending_deletions(
+                    session, "Bearer authorized", apply=True
+                )
+                assert counts["removed"] == 1
+            assert deleted == [safe_path]
         finally:
             async with engine.begin() as connection:
                 await connection.execute(
