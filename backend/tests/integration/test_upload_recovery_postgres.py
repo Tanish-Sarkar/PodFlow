@@ -85,6 +85,28 @@ def test_concurrent_uploads_share_intent_and_finalize_once():
                 assert pending.status == "pending"
                 await complete_deletion(session, owner, first_delete[0])
                 await session.commit()
+
+            shared_path = f"{owner}/shared"
+            first_id, second_id = uuid.uuid4(), uuid.uuid4()
+            async with await scoped() as session:
+                session.add_all([
+                    Resource(id=first_id, owner_id=owner, kind="upload", title="first.md",
+                             metadata_json={"storage_path": shared_path}),
+                    Resource(id=second_id, owner_id=owner, kind="upload", title="second.md",
+                             metadata_json={"storage_path": shared_path}),
+                ])
+                await session.commit()
+            async with await scoped() as session:
+                assert await prepare_deletion(session, owner, first_id) is None
+                await session.commit()
+            async with await scoped() as session:
+                remaining = (await session.execute(
+                    select(Resource).where(Resource.id == second_id)
+                )).scalar_one()
+                assert remaining.metadata_json["storage_path"] == shared_path
+                operation = await prepare_deletion(session, owner, second_id)
+                assert operation.storage_path == shared_path
+                await session.commit()
         finally:
             async with engine.begin() as connection:
                 await connection.execute(

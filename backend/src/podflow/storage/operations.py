@@ -105,11 +105,18 @@ async def prepare_deletion(
         path = resource.metadata_json.get("storage_path")
         if not isinstance(path, str) or not path.startswith(f"{owner_id}/"):
             raise HTTPException(500, "Invalid file storage reference")
-        operation = StorageOperation(
-            id=uuid.uuid4(), owner_id=owner_id, resource_id=resource_id,
-            kind="delete", status="pending", storage_path=path,
-        )
-        db.add(operation)
+        other_reference = (await db.execute(select(Resource.id).where(
+            Resource.id != resource_id,
+            Resource.owner_id == owner_id,
+            Resource.kind == "upload",
+            Resource.metadata_json["storage_path"].astext == path,
+        ).limit(1))).scalar_one_or_none()
+        if other_reference is None:
+            operation = StorageOperation(
+                id=uuid.uuid4(), owner_id=owner_id, resource_id=resource_id,
+                kind="delete", status="pending", storage_path=path,
+            )
+            db.add(operation)
     await db.execute(
         delete(Resource).where(Resource.id == resource_id, Resource.owner_id == owner_id)
     )
