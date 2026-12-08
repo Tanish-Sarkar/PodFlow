@@ -4,7 +4,7 @@ import uuid
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from podflow.persistence.db.models.knowledge import Resource
@@ -83,3 +83,47 @@ async def finalize_upload(
     operation.resource_id = resource.id
     await db.flush()
     return resource
+
+
+async def prepare_deletion(
+    db: AsyncSession, owner_id: uuid.UUID, resource_id: uuid.UUID
+) -> StorageOperation | None:
+    """Delete the resource and record its old object key in the same transaction."""
+    resource = (await db.execute(select(Resource).where(
+        Resource.id == resource_id, Resource.owner_id == owner_id,
+    ).with_for_update())).scalar_one_or_none()
+    if resource is None:
+        operation = (await db.execute(select(StorageOperation).where(
+            StorageOperation.owner_id == owner_id, StorageOperation.kind == "delete",
+            StorageOperation.resource_id == resource_id,
+        ))).scalar_one_or_none()
+        if operation is None:
+            raise HTTPException(404, "Resource not found")
+        return operation
+    operation = None
+    if resource.kind == "upload":
+        path = resource.metadata_json.get("storage_path")
+        if not isinstance(path, str) or not path.startswith(f"{owner_id}/"):
+            raise HTTPException(500, "Invalid file storage reference")
+        operation = StorageOperation(
+            id=uuid.uuid4(), owner_id=owner_id, resource_id=resource_id,
+            kind="delete", status="pending", storage_path=path,
+        )
+        db.add(operation)
+    await db.execute(
+        delete(Resource).where(Resource.id == resource_id, Resource.owner_id == owner_id)
+    )
+    await db.flush()
+    return operation
+
+
+async def complete_deletion(
+    db: AsyncSession, owner_id: uuid.UUID, operation_id: uuid.UUID
+) -> None:
+    operation = (await db.execute(select(StorageOperation).where(
+        StorageOperation.id == operation_id, StorageOperation.owner_id == owner_id,
+        StorageOperation.kind == "delete",
+    ).with_for_update())).scalar_one_or_none()
+    if operation is not None and operation.status == "pending":
+        operation.status = "completed"
+        await db.flush()

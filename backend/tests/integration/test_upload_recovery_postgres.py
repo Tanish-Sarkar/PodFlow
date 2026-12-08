@@ -11,7 +11,13 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from podflow.persistence.db.models.knowledge import Resource
-from podflow.storage.operations import finalize_upload, reserve_upload
+from podflow.persistence.db.models.storage_operation import StorageOperation
+from podflow.storage.operations import (
+    complete_deletion,
+    finalize_upload,
+    prepare_deletion,
+    reserve_upload,
+)
 
 DATABASE_URL = os.getenv("PODFLOW_TEST_STORAGE_DATABASE_URL")
 
@@ -61,6 +67,24 @@ def test_concurrent_uploads_share_intent_and_finalize_once():
                 resources = (await session.execute(select(Resource))).scalars().all()
                 assert len(resources) == 1
                 assert resources[0].metadata_json["storage_path"] == first[1]
+
+            async def prepare_delete():
+                async with await scoped() as session:
+                    operation = await prepare_deletion(session, owner, first_resource)
+                    await session.commit()
+                    return operation.id, operation.storage_path
+
+            first_delete, second_delete = await asyncio.gather(prepare_delete(), prepare_delete())
+            assert first_delete == second_delete
+            assert first_delete[1] == first[1]
+            async with await scoped() as session:
+                assert (await session.execute(select(Resource))).scalars().all() == []
+                pending = (await session.execute(
+                    select(StorageOperation).where(StorageOperation.id == first_delete[0])
+                )).scalar_one()
+                assert pending.status == "pending"
+                await complete_deletion(session, owner, first_delete[0])
+                await session.commit()
         finally:
             async with engine.begin() as connection:
                 await connection.execute(

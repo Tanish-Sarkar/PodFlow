@@ -179,14 +179,22 @@ def test_upload_resolves_ambiguous_storage_result(monkeypatch, stored):
 
 def test_delete_unowned_resource_never_touches_storage(monkeypatch):
     user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
-    db = FakeSession([FakeResult()])
+
+    @asynccontextmanager
+    async def transaction(owner):
+        yield FakeSession()
+
+    async def not_found(*args):
+        raise HTTPException(404, "Resource not found")
 
     async def unexpected_storage(*args):
         pytest.fail("unowned resource must not touch storage")
 
     monkeypatch.setattr(workflows, "storage_request", unexpected_storage)
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "prepare_deletion", not_found)
     with pytest.raises(HTTPException) as exc:
-        run_sync(workflows.delete_resource(uuid.uuid4(), user, db, UploadRequest()))
+        run_sync(workflows.delete_resource(uuid.uuid4(), UploadRequest(), user.auth_user_id))
     assert exc.value.status_code == 404
 
 
@@ -295,16 +303,56 @@ def test_owner_scoped_reads_and_mutations_hide_other_users_records(target):
     assert user.auth_user_id in db.statements[0].compile().params.values()
 
 
-def test_resource_delete_returns_not_found_for_unowned_record():
+def test_resource_delete_returns_not_found_for_unowned_record(monkeypatch):
     user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
-    db = FakeSession([FakeResult(rowcount=0)])
 
-    async def run():
-        await workflows.delete_resource(uuid.uuid4(), user, db)
+    @asynccontextmanager
+    async def transaction(owner):
+        yield FakeSession([FakeResult(), FakeResult()])
+
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
 
     with pytest.raises(HTTPException) as result:
-        run_sync(run())
+        run_sync(workflows.delete_resource(uuid.uuid4(), UploadRequest(), user.auth_user_id))
     assert result.value.status_code == 404
+
+
+@pytest.mark.parametrize("storage_fails", [False, True])
+def test_delete_commits_intent_before_storage(monkeypatch, storage_fails):
+    owner = uuid.uuid4()
+    operation = SimpleNamespace(
+        id=uuid.uuid4(), storage_path=f"{owner}/file", status="pending"
+    )
+    events = []
+
+    @asynccontextmanager
+    async def transaction(user):
+        events.append("begin")
+        yield FakeSession()
+        events.append("commit")
+
+    async def prepare(*args):
+        events.append("prepare")
+        return operation
+
+    async def storage(*args):
+        assert events == ["begin", "prepare", "commit"]
+        events.append("storage")
+        if storage_fails:
+            raise HTTPException(502, "Storage unavailable")
+
+    async def complete(*args):
+        events.append("complete")
+
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "prepare_deletion", prepare)
+    monkeypatch.setattr(workflows, "storage_request", storage)
+    monkeypatch.setattr(workflows, "complete_deletion", complete)
+    run_sync(workflows.delete_resource(uuid.uuid4(), UploadRequest(), owner))
+    if storage_fails:
+        assert events == ["begin", "prepare", "commit", "storage"]
+    else:
+        assert events == ["begin", "prepare", "commit", "storage", "begin", "complete", "commit"]
 
 
 def test_batch_registration_reports_created_and_same_paste_duplicate(monkeypatch):

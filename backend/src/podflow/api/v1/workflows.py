@@ -50,7 +50,12 @@ from podflow.security.presentation_shares import generate_share_token
 from podflow.security.resource_probe import ProbeFailure, check_url_available
 from podflow.security.title_search import search_indexed_title
 from podflow.security.upload_storage import storage_request, validate_upload
-from podflow.storage.operations import finalize_upload, reserve_upload
+from podflow.storage.operations import (
+    complete_deletion,
+    finalize_upload,
+    prepare_deletion,
+    reserve_upload,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["workflows"])
 private_router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -298,29 +303,24 @@ async def upload_resource(
     return output
 
 
-@private_router.delete("/resources/{resource_id}", status_code=204)
+@router.delete("/resources/{resource_id}", status_code=204)
 async def delete_resource(
     resource_id: uuid.UUID,
-    user: UserProfile = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-    request: Request = None,
+    request: Request,
+    owner_id: uuid.UUID = Depends(get_verified_subject),
 ) -> None:
-    found = await db.execute(select(Resource).where(
-        Resource.id == resource_id, Resource.owner_id == user.auth_user_id
-    ).with_for_update())
-    resource = found.scalar_one_or_none()
-    if resource is None:
-        raise HTTPException(404, "Resource not found")
-    if resource.kind == "upload":
-        path = resource.metadata_json.get("storage_path")
-        if not isinstance(path, str) or not path.startswith(f"{user.auth_user_id}/"):
-            raise HTTPException(500, "Invalid file storage reference")
+    async with owner_transaction(owner_id) as db:
+        operation = await prepare_deletion(db, owner_id, resource_id)
+        operation_id = operation.id if operation else None
+        path = operation.storage_path if operation and operation.status == "pending" else None
+    if path is None:
+        return
+    try:
         await storage_request("DELETE", path, request.headers.get("authorization", ""))
-    result = await db.execute(
-        delete(Resource).where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
-    )
-    if not result.rowcount:
-        raise HTTPException(404, "Resource not found")
+    except HTTPException:
+        return
+    async with owner_transaction(owner_id) as db:
+        await complete_deletion(db, owner_id, operation_id)
 
 
 @private_router.get("/resources", response_model=list[ResourceRead])

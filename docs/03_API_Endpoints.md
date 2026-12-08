@@ -16,7 +16,7 @@ All routes below use `/api/v1`. Private routes require a verified Supabase asymm
 | `POST /resources/{id}/extraction` | Extract one registered public HTML page | JWT | optional `expected_run_id` → attempt status | owner filter and RLS | Commits the attempt before fetching; repeat requests return the active or latest attempt |
 | `GET /resources/{id}/extraction` | Read the latest extraction status and usable version ID | JWT | none → status | owner filter and RLS | Reports expired leases as interrupted |
 | `GET /resources/{id}/versions/{version_id}` | Read saved extracted text and provenance | JWT | none → version | owner filter and RLS | Private and non-cacheable |
-| `DELETE /resources/{id}` | Delete owned resource metadata | JWT | none → 204 | owner filter | Persistence-only |
+| `DELETE /resources/{id}` | Delete an owned resource | JWT | none → 204 | owner filter | Commits logical deletion and a private-object cleanup intent together; a Storage failure leaves cleanup pending. |
 | `GET /artifacts` | Paginated artifacts with latest version | JWT | `limit`, `offset` → `ArtifactRead[]` | owner filter | Persistence-only |
 | `POST /artifacts` | Create manual artifact and version 1 | JWT | `ArtifactCreate` → `ArtifactRead` | JWT owner | Persistence-only JSONB write |
 | `GET /artifacts/{id}` | Read artifact and latest version | JWT | none → `ArtifactRead` | owner filter | Persistence-only |
