@@ -1,0 +1,74 @@
+"""Exercise upload intents against an explicitly disposable local PostgreSQL database."""
+
+import asyncio
+import os
+import sys
+import uuid
+from urllib.parse import urlsplit
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from podflow.persistence.db.models.knowledge import Resource
+from podflow.storage.operations import finalize_upload, reserve_upload
+
+DATABASE_URL = os.getenv("PODFLOW_TEST_STORAGE_DATABASE_URL")
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Requires an explicitly disposable local database")
+def test_concurrent_uploads_share_intent_and_finalize_once():
+    assert urlsplit(DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+
+    async def verify():
+        engine = create_async_engine(DATABASE_URL)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        owner = uuid.uuid4()
+        digest = "a" * 64
+
+        async def scoped():
+            session = sessions()
+            await session.execute(text("SET LOCAL ROLE podflow_runtime"))
+            await session.execute(
+                text("SELECT set_config('app.user_id', :owner, true)"), {"owner": str(owner)}
+            )
+            return session
+
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": owner}
+                )
+
+            async def reserve():
+                async with await scoped() as session:
+                    operation = await reserve_upload(session, owner, digest, 12)
+                    await session.commit()
+                    return operation.id, operation.storage_path
+
+            first, second = await asyncio.gather(reserve(), reserve())
+            assert first == second
+
+            async def finalize():
+                async with await scoped() as session:
+                    resource = await finalize_upload(session, owner, first[0], digest, "file.md")
+                    await session.commit()
+                    return resource.id
+
+            first_resource, second_resource = await asyncio.gather(finalize(), finalize())
+            assert first_resource == second_resource
+            async with await scoped() as session:
+                resources = (await session.execute(select(Resource))).scalars().all()
+                assert len(resources) == 1
+                assert resources[0].metadata_json["storage_path"] == first[1]
+        finally:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("DELETE FROM public.resources WHERE owner_id=:id"), {"id": owner}
+                )
+                await connection.execute(text("DELETE FROM auth.users WHERE id=:id"), {"id": owner})
+            await engine.dispose()
+
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(verify())

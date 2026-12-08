@@ -38,7 +38,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 async def storage_request(method: str, path: str, authorization: str,
-                          data: bytes | None = None, content_type: str = "") -> None:
+                          data: bytes | None = None, content_type: str = "") -> bytes | None:
     settings = get_settings()
     key = settings.supabase_publishable_key or settings.supabase_anon_key
     base = settings.supabase_url or ""
@@ -50,6 +50,11 @@ async def storage_request(method: str, path: str, authorization: str,
         raise HTTPException(503, "File storage is not configured")
     url = base.rstrip("/") + "/storage/v1/object/resource-files/" + quote(path, safe="/")
     headers = {"apikey": key.get_secret_value(), "Authorization": authorization}
+    if method == "GET":
+        url = base.rstrip("/") + "/storage/v1/object/authenticated/resource-files/" + quote(
+            path, safe="/"
+        )
+        headers["Cache-Control"] = "no-cache"
     if method == "DELETE":
         url = base.rstrip("/") + "/storage/v1/object/resource-files"
         data = json.dumps({"prefixes": [path]}).encode()
@@ -57,14 +62,20 @@ async def storage_request(method: str, path: str, authorization: str,
     if content_type:
         headers["Content-Type"] = content_type
     request = Request(url, data=data, headers=headers, method=method)
-    def send() -> None:
+    def send() -> bytes | None:
         try:
             opener = build_opener(ProxyHandler({}), _NoRedirect())
             with opener.open(request, timeout=30) as response:
+                if method == "GET":
+                    content = response.read(10 * 1024 * 1024 + 1)
+                    if len(content) > 10 * 1024 * 1024:
+                        raise HTTPException(502, "Stored file exceeds the size limit")
+                    return content
                 if method == "DELETE":
                     removed = json.load(response)
                     if not isinstance(removed, list) or not removed:
                         raise HTTPException(502, "File was not removed from storage")
         except (HTTPError, URLError, TimeoutError, OSError) as exc:
             raise HTTPException(502, "File storage request failed") from exc
-    await asyncio.to_thread(send)
+        return None
+    return await asyncio.to_thread(send)

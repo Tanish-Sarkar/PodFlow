@@ -6,12 +6,12 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from podflow.api.dependencies.auth import get_current_user
+from podflow.api.dependencies.auth import get_current_user, get_verified_subject
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
     ChatMessage,
@@ -24,7 +24,7 @@ from podflow.persistence.db.models.knowledge import (
     Resource,
 )
 from podflow.persistence.db.models.user import UserProfile
-from podflow.persistence.db.session import get_db
+from podflow.persistence.db.session import get_db, owner_transaction
 from podflow.schemas.database import (
     ArtifactCreate,
     ArtifactRead,
@@ -50,6 +50,7 @@ from podflow.security.presentation_shares import generate_share_token
 from podflow.security.resource_probe import ProbeFailure, check_url_available
 from podflow.security.title_search import search_indexed_title
 from podflow.security.upload_storage import storage_request, validate_upload
+from podflow.storage.operations import finalize_upload, reserve_upload
 
 router = APIRouter(prefix="/api/v1", tags=["workflows"])
 private_router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -261,13 +262,12 @@ async def create_resources_batch(
     return ResourceBatchRead(results=[outcomes[number] for number, _ in lines])
 
 
-@private_router.post("/resources/upload", response_model=ResourceRead, status_code=201)
+@router.post("/resources/upload", response_model=ResourceRead, status_code=201)
 async def upload_resource(
     request: Request,
     filename: str = Query(min_length=1, max_length=255),
-    user: UserProfile = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> Resource:
+    owner_id: uuid.UUID = Depends(get_verified_subject),
+) -> ResourceRead:
     data = bytearray()
     async for chunk in request.stream():
         data.extend(chunk)
@@ -275,26 +275,27 @@ async def upload_resource(
             raise HTTPException(413, "File exceeds the 10 MB limit")
     content_type = validate_upload(filename, bytes(data))
     digest = hashlib.sha256(data).hexdigest()
-    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-                     {"key": f"{user.auth_user_id}:{digest}"})
-    existing = await db.execute(select(Resource).where(
-        Resource.owner_id == user.auth_user_id, Resource.kind == "upload",
-        Resource.metadata_json["sha256"].astext == digest,
-    ))
-    if existing.scalar_one_or_none() is not None:
-        raise HTTPException(409, "This file is already registered")
-    path = f"{user.auth_user_id}/{uuid.uuid4()}"
+    async with owner_transaction(owner_id) as db:
+        operation = await reserve_upload(db, owner_id, digest, len(data))
+        operation_id, path = operation.id, operation.storage_path
     token = request.headers.get("authorization", "")
-    await storage_request("POST", path, token, bytes(data), content_type)
-    resource = Resource(owner_id=user.auth_user_id, kind="upload", title=filename,
-                        metadata_json={"sha256": digest, "storage_path": path})
-    db.add(resource)
     try:
-        await db.flush()
-    except Exception:
-        await storage_request("DELETE", path, token)
-        raise
-    return resource
+        await storage_request("POST", path, token, bytes(data), content_type)
+    except HTTPException as upload_error:
+        try:
+            stored = await storage_request("GET", path, token)
+        except HTTPException:
+            raise upload_error from None
+        if (
+            stored is None
+            or hashlib.sha256(stored).hexdigest() != digest
+            or len(stored) != len(data)
+        ):
+            raise upload_error from None
+    async with owner_transaction(owner_id) as db:
+        resource = await finalize_upload(db, owner_id, operation_id, digest, filename)
+        output = ResourceRead.model_validate(resource)
+    return output
 
 
 @private_router.delete("/resources/{resource_id}", status_code=204)

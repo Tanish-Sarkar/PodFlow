@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -76,32 +77,104 @@ class FakeSession:
 
 def test_upload_duplicate_does_not_write_to_storage(monkeypatch):
     user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
-    db = FakeSession([FakeResult(), FakeResult(scalar=object())])
+
+    @asynccontextmanager
+    async def transaction(owner):
+        yield FakeSession()
+
+    async def duplicate(*args):
+        raise HTTPException(409, "This file is already registered")
 
     async def unexpected_storage(*args):
         pytest.fail("duplicate must not be uploaded")
 
     monkeypatch.setattr(workflows, "storage_request", unexpected_storage)
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "reserve_upload", duplicate)
     with pytest.raises(HTTPException) as exc:
-        run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", user, db))
+        run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", user.auth_user_id))
     assert exc.value.status_code == 409
 
 
 def test_upload_creates_owned_resource_after_storage(monkeypatch):
     user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
-    db = FakeSession([FakeResult(), FakeResult()])
     calls = []
+    operation = SimpleNamespace(id=uuid.uuid4(), storage_path=f"{user.auth_user_id}/file")
+    now = datetime.now(UTC)
+
+    @asynccontextmanager
+    async def transaction(owner):
+        calls.append(("begin", owner))
+        yield FakeSession()
+        calls.append(("commit", owner))
+
+    async def reserve(*args):
+        return operation
+
+    async def finalize(*args):
+        return Resource(
+            id=uuid.uuid4(), owner_id=user.auth_user_id, kind="upload",
+            submitted_url=None, title="example.pdf", metadata_json={},
+            created_at=now, updated_at=now,
+        )
 
     async def storage(*args):
         calls.append(args)
 
     monkeypatch.setattr(workflows, "storage_request", storage)
-    resource = run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", user, db))
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "reserve_upload", reserve)
+    monkeypatch.setattr(workflows, "finalize_upload", finalize)
+    resource = run_sync(
+        workflows.upload_resource(UploadRequest(), "example.pdf", user.auth_user_id)
+    )
     assert resource.owner_id == user.auth_user_id
     assert resource.title == "example.pdf"
-    assert calls[0][0] == "POST"
-    assert calls[0][1].startswith(f"{user.auth_user_id}/")
-    assert resource in db.added
+    assert calls[1][0] == "commit"
+    assert calls[2][0] == "POST"
+    assert calls[2][1].startswith(f"{user.auth_user_id}/")
+
+
+@pytest.mark.parametrize("stored", [b"%PDF-1.7\nexample", b"different", None])
+def test_upload_resolves_ambiguous_storage_result(monkeypatch, stored):
+    owner_id = uuid.uuid4()
+    operation = SimpleNamespace(id=uuid.uuid4(), storage_path=f"{owner_id}/file")
+    calls = []
+    now = datetime.now(UTC)
+
+    @asynccontextmanager
+    async def transaction(owner):
+        yield FakeSession()
+
+    async def reserve(*args):
+        return operation
+
+    async def finalize(*args):
+        calls.append("finalized")
+        return Resource(
+            id=uuid.uuid4(), owner_id=owner_id, kind="upload", submitted_url=None,
+            title="example.pdf", metadata_json={}, created_at=now, updated_at=now,
+        )
+
+    async def storage(method, *args):
+        if method == "POST":
+            raise HTTPException(502, "File storage request failed")
+        assert method == "GET"
+        return stored
+
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "reserve_upload", reserve)
+    monkeypatch.setattr(workflows, "finalize_upload", finalize)
+    monkeypatch.setattr(workflows, "storage_request", storage)
+    if stored == b"%PDF-1.7\nexample":
+        result = run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", owner_id))
+        assert result.owner_id == owner_id
+        assert calls == ["finalized"]
+    else:
+        with pytest.raises(HTTPException) as exc:
+            run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", owner_id))
+        assert exc.value.status_code == 502
+        assert calls == []
 
 
 def test_delete_unowned_resource_never_touches_storage(monkeypatch):
