@@ -10,6 +10,9 @@ import {
   resourceDisplayTitle,
   resourceFaviconUrl,
   refreshResourceTitle,
+  getExtraction,
+  startExtraction,
+  getExtractedVersion,
 } from "./resources-api";
 
 const resource = {
@@ -30,6 +33,21 @@ function jsonResponse(value, status = 200) {
 }
 
 describe("resource API client", () => {
+  it("sends the expected run for extraction retries and reads saved text", async () => {
+    const calls = [];
+    const fetcher = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return jsonResponse({ status: "succeeded", version_id: "version-1", text: "Saved text" });
+    };
+    await startExtraction("token", resource.id, "run-1", fetcher);
+    await getExtraction("token", resource.id, fetcher);
+    const version = await getExtractedVersion("token", resource.id, "version-1", fetcher);
+    expect(JSON.parse(calls[0].init.body)).toEqual({ expected_run_id: "run-1" });
+    expect(calls[0].init.headers.Authorization).toBe("Bearer token");
+    expect(calls[1].url).toEndWith("/resources/resource-1/extraction");
+    expect(calls[2].url).toEndWith("/resources/resource-1/versions/version-1");
+    expect(version.text).toBe("Saved text");
+  });
   it("uses only the HTTPS origin for website favicons", () => {
     expect(resourceFaviconUrl({ ...resource, submitted_url: "https://example.com/article?private=value" }))
       .toBe("https://example.com/favicon.ico");

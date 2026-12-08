@@ -176,6 +176,47 @@ export function listResources(accessToken: string, fetcher?: Fetcher): Promise<R
   return request<Resource[]>("/resources?limit=100", accessToken, {}, fetcher);
 }
 
+export interface ExtractionStatus {
+  status: "not_started" | "queued" | "running" | "succeeded" | "failed" | "interrupted";
+  run_id: string | null;
+  failure_code: string | null;
+  version_id: string | null;
+}
+
+export interface ExtractedVersion {
+  id: string;
+  text: string | null;
+  fetched_at: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export function getExtraction(
+  accessToken: string, id: string, fetcher?: Fetcher,
+): Promise<ExtractionStatus> {
+  return request(`/resources/${encodeURIComponent(id)}/extraction`, accessToken, {}, fetcher);
+}
+
+export function startExtraction(
+  accessToken: string, id: string, expectedRunId: string | null, fetcher?: Fetcher,
+): Promise<ExtractionStatus> {
+  return request(`/resources/${encodeURIComponent(id)}/extraction`, accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ expected_run_id: expectedRunId }),
+  }, fetcher);
+}
+
+export function getExtractedVersion(
+  accessToken: string, id: string, versionId: string, fetcher?: Fetcher,
+): Promise<ExtractedVersion> {
+  return request(
+    `/resources/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}`,
+    accessToken,
+    {},
+    fetcher,
+  );
+}
+
 export function deleteResource(accessToken: string, resourceId: string, fetcher?: Fetcher): Promise<void> {
   return request<void>(`/resources/${encodeURIComponent(resourceId)}`, accessToken, { method: "DELETE" }, fetcher);
 }

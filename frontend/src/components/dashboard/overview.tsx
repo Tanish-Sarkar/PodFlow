@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ResourceExtraction } from "@/components/dashboard/resource-extraction";
 import { FaFilePdf, FaFileWord, FaMarkdown } from "react-icons/fa";
 import {
   MOCK_ARTIFACTS,
@@ -270,6 +271,7 @@ function ResourceIcon({ resource }: { resource: Resource }) {
 
 function ResourceList({
   resources,
+  accessToken,
   state,
   error,
   onRetry,
@@ -282,6 +284,7 @@ function ResourceList({
   onRefreshTitle,
 }: {
   resources: Resource[];
+  accessToken: string | null;
   state: "loading" | "ready" | "error" | "auth_required";
   error: string | null;
   onRetry: () => void;
@@ -300,7 +303,6 @@ function ResourceList({
         <h2 id="resources-heading" className="text-[15px] font-semibold text-ink">
           Registered resources ({state === "ready" ? resources.length : "—"})
         </h2>
-        <span className="text-[12px] text-muted">Registration status only</span>
       </div>
 
       {state === "loading" && <div className="space-y-3 p-5" role="status" aria-label="Loading resources">
@@ -322,6 +324,12 @@ function ResourceList({
               <p className="truncate text-[14px] font-medium text-ink">{resourceDisplayTitle(resource)}</p>
               {resource.submitted_url && <p className="truncate text-[12px] text-muted">{resource.submitted_url}</p>}
             </div>
+            {resource.kind === "url" && accessToken && (
+              <ResourceExtraction accessToken={accessToken} resourceId={resource.id} />
+            )}
+            {resource.kind === "upload" && (
+              <p className="w-full text-xs text-muted">File extraction is not available yet.</p>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <time className="text-[11px] text-muted" dateTime={resource.created_at}>{new Date(resource.created_at).toLocaleDateString()}</time>
               <span className="rounded-full bg-evidence-tint px-2.5 py-0.5 text-[11px] font-semibold text-evidence">Registered</span>
@@ -681,7 +689,7 @@ export function DashboardOverview({
       />
 
       {/* Resource list */}
-      <ResourceList resources={resources} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} removingId={removingId} removeError={removeError} onRemove={(id) => void handleRemove(id)} registrationPending={isSubmitting} refreshingId={refreshingId} refreshMessage={refreshMessage} onRefreshTitle={(id) => void handleRefreshTitle(id)} />
+      <ResourceList resources={resources} accessToken={accessToken} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} removingId={removingId} removeError={removeError} onRemove={(id) => void handleRemove(id)} registrationPending={isSubmitting} refreshingId={refreshingId} refreshMessage={refreshMessage} onRefreshTitle={(id) => void handleRefreshTitle(id)} />
 
       {/* Knowledge artifacts */}
       <ArtifactsSection />

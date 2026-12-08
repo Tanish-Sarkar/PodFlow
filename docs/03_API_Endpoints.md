@@ -13,6 +13,9 @@ All routes below use `/api/v1`. Private routes require a verified Supabase asymm
 | `GET /resources` | Paginated resource metadata | JWT | `limit`, `offset` → `ResourceRead[]` | owner filter | Persistence-only |
 | `GET /resources/{id}` | Read resource metadata | JWT | none → `ResourceRead` | owner filter | Persistence-only |
 | `POST /resources/{id}/refresh-title` | Retry a saved URL's title | JWT | none → `ResourceRead` | owner filter | Keeps the current title if lookup fails |
+| `POST /resources/{id}/extraction` | Extract one registered public HTML page | JWT | optional `expected_run_id` → attempt status | owner filter and RLS | Commits the attempt before fetching; repeat requests return the active or latest attempt |
+| `GET /resources/{id}/extraction` | Read the latest extraction status and usable version ID | JWT | none → status | owner filter and RLS | Reports expired leases as interrupted |
+| `GET /resources/{id}/versions/{version_id}` | Read saved extracted text and provenance | JWT | none → version | owner filter and RLS | Private and non-cacheable |
 | `DELETE /resources/{id}` | Delete owned resource metadata | JWT | none → 204 | owner filter | Persistence-only |
 | `GET /artifacts` | Paginated artifacts with latest version | JWT | `limit`, `offset` → `ArtifactRead[]` | owner filter | Persistence-only |
 | `POST /artifacts` | Create manual artifact and version 1 | JWT | `ArtifactCreate` → `ArtifactRead` | JWT owner | Persistence-only JSONB write |
@@ -33,7 +36,7 @@ All routes below use `/api/v1`. Private routes require a verified Supabase asymm
 | `GET /health/live` | Liveness check | None | none → `HealthResponse` | n/a | Implemented |
 | `GET /health/ready` | Database readiness check | None | none → `HealthResponse` | n/a | Implemented |
 
-Processing run creation/status, retrieval, assistant answers/citations, Storage uploads, generated presentations, exports, newsletters, and integrations are deferred: the repository has no corresponding worker, retrieval/LLM, Storage, renderer, or exporter service. These routes must not be interpreted as operational. Vector dimensions and retrieval remain undecided.
+Retrieval, assistant answers and citations, generated presentations, exports, newsletters, and integrations remain deferred. Extraction attempts execute in the API process and require an explicit retry after interruption. Vector dimensions and retrieval remain undecided.
 
 For sites returning a browser verification challenge, `SEARXNG_URL` optionally enables a server-side SearXNG title lookup. The backend sends only query-free URL origins and paths and accepts only exact origin and path matches. Without a configured service or matching indexed page the URL is still registered with no title and its availability is unverified. This lookup does not grant access to, or extract, the page content.
 
