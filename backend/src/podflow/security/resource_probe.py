@@ -130,7 +130,12 @@ async def _public_addresses(hostname: str, port: int) -> list[str]:
     if not addresses:
         raise ProbeFailure("dns_error")
     try:
-        if any(not ipaddress.ip_address(address).is_global for address in addresses):
+        if any(
+            not ipaddress.ip_address(address).is_global
+            or ipaddress.ip_address(address).is_multicast
+            or getattr(ipaddress.ip_address(address), "ipv4_mapped", None) is not None
+            for address in addresses
+        ):
             raise ProbeFailure("blocked_address")
     except ValueError as exc:
         raise ProbeFailure("blocked_address") from exc

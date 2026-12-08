@@ -150,6 +150,12 @@ def test_probe_rejects_private_dns_answers(monkeypatch):
         loop.close()
 
 
+@pytest.mark.parametrize("address", ["224.0.0.1", "ff02::1", "::ffff:8.8.8.8"])
+def test_probe_rejects_multicast_and_mapped_addresses(address):
+    with pytest.raises(ProbeFailure, match="blocked_address"):
+        asyncio.run(_public_addresses(address, 443))
+
+
 def test_probe_revalidates_redirect_destination_before_connecting(monkeypatch):
     resolved = []
     connections = []

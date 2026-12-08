@@ -9,6 +9,7 @@ description = "PodFlow backend API and knowledge engine"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.141,<0.142",
+    "h11>=0.16,<0.17",
     "uvicorn[standard]>=0.52,<0.53",
     "pydantic-settings>=2.15,<3",
     "sqlalchemy>=2.0.52,<2.1",
