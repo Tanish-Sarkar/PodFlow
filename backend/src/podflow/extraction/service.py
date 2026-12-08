@@ -65,7 +65,7 @@ async def start_extraction(
     storage_path = None
     source_hash = None
     if resource.kind == "upload":
-        if not resource.title or not resource.title.lower().endswith((".md", ".markdown")):
+        if not resource.title or not resource.title.lower().endswith((".md", ".markdown", ".docx")):
             raise ExtractionError("unsupported_source")
         storage_path = resource.metadata_json.get("storage_path")
         source_hash = resource.metadata_json.get("sha256")

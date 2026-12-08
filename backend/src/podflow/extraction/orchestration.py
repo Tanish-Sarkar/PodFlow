@@ -9,6 +9,7 @@ from importlib.metadata import version
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from podflow.extraction.docx_parser import extract_docx
 from podflow.extraction.html_parser import extract_html_text
 from podflow.extraction.service import (
     MAX_TEXT_BYTES,
@@ -25,8 +26,12 @@ _parse_timeout = 2
 
 
 async def _parse(body: bytes, url: str) -> str | None:
+    return await _run_parser(extract_html_text, body, url)
+
+
+async def _run_parser(parser, *args):
     await _parser_slots.acquire()
-    task = asyncio.create_task(asyncio.to_thread(extract_html_text, body, url))
+    task = asyncio.create_task(asyncio.to_thread(parser, *args))
     task.add_done_callback(lambda _: _parser_slots.release())
     return await asyncio.wait_for(asyncio.shield(task), timeout=_parse_timeout)
 
@@ -56,20 +61,35 @@ async def execute_extraction(
                 raise ExtractionError("storage_unavailable") from exc
             if body is None or hashlib.sha256(body).hexdigest() != source_hash:
                 raise ExtractionError("source_hash_mismatch")
-            try:
-                extracted = body.decode("utf-8")
-            except UnicodeDecodeError as exc:
-                raise ExtractionError("invalid_utf8") from exc
-            extracted, truncated = _bounded_text(extracted)
-            metadata = {
-                "source_name": source_name,
-                "storage_path": storage_path,
-                "media_type": "text/markdown",
-                "parser": "utf-8",
-                "parser_version": "1",
-                "truncated": truncated,
-                "locators": [{"kind": "lines", "start": 1, "end": len(extracted.splitlines())}],
-            }
+            if source_name and source_name.lower().endswith(".docx"):
+                extracted, locators, truncated = await _run_parser(extract_docx, body)
+                metadata = {
+                    "source_name": source_name,
+                    "storage_path": storage_path,
+                    "media_type": (
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    ),
+                    "parser": "python-docx",
+                    "parser_version": version("python-docx"),
+                    "truncated": truncated,
+                    "offset_unit": "unicode_codepoints",
+                    "locators": locators,
+                }
+            else:
+                try:
+                    extracted = body.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise ExtractionError("invalid_utf8") from exc
+                extracted, truncated = _bounded_text(extracted)
+                metadata = {
+                    "source_name": source_name,
+                    "storage_path": storage_path,
+                    "media_type": "text/markdown",
+                    "parser": "utf-8",
+                    "parser_version": "1",
+                    "truncated": truncated,
+                    "locators": [{"kind": "lines", "start": 1, "end": len(extracted.splitlines())}],
+                }
         else:
             if submitted_url is None:
                 raise ExtractionError("unsupported_source")

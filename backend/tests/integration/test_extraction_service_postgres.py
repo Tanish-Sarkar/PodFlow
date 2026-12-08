@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import io
 import os
 import sys
 import uuid
@@ -9,6 +10,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import pytest
+from docx import Document
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -99,9 +101,19 @@ def test_concurrent_attempts_and_version_reuse():
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Requires an explicitly disposable local database")
-def test_markdown_extraction_persists_original_text(monkeypatch):
+@pytest.mark.parametrize("source_type", ["markdown", "docx"])
+def test_upload_extraction_persists_text(monkeypatch, source_type):
     assert urlsplit(DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
-    body = "# Heading\n\nRésumé\n".encode()
+    filename = "notes.md" if source_type == "markdown" else "notes.docx"
+    if source_type == "markdown":
+        body = "# Heading\n\nRésumé\n".encode()
+    else:
+        document = Document()
+        document.add_heading("Heading", level=1)
+        document.add_paragraph("Résumé")
+        output = io.BytesIO()
+        document.save(output)
+        body = output.getvalue()
     digest = hashlib.sha256(body).hexdigest()
     owner, resource_id = uuid.uuid4(), uuid.uuid4()
 
@@ -119,10 +131,11 @@ def test_markdown_extraction_persists_original_text(monkeypatch):
             async with engine.begin() as connection:
                 await connection.execute(
                     text("INSERT INTO public.resources(id,owner_id,kind,title,metadata) "
-                         "VALUES (:id,:owner,'upload','notes.md',"
+                         "VALUES (:id,:owner,'upload',:filename,"
                          "jsonb_build_object('storage_path',CAST(:path AS text),"
                          "'sha256',CAST(:digest AS text)))"),
-                    {"id": resource_id, "owner": owner, "path": f"{owner}/file", "digest": digest},
+                    {"id": resource_id, "owner": owner, "path": f"{owner}/file",
+                     "digest": digest, "filename": filename},
                 )
             async with sessions() as session:
                 await session.execute(text("SET LOCAL ROLE podflow_runtime"))
@@ -142,8 +155,12 @@ def test_markdown_extraction_persists_original_text(monkeypatch):
                     text("SELECT set_config('app.user_id', :owner, true)"), {"owner": str(owner)}
                 )
                 saved = (await session.execute(select(ResourceVersion))).scalar_one()
-                assert saved.extracted_text == body.decode()
-                assert saved.source_metadata["locators"][0]["end"] == 3
+                if source_type == "markdown":
+                    assert saved.extracted_text == body.decode()
+                    assert saved.source_metadata["locators"][0]["end"] == 3
+                else:
+                    assert saved.extracted_text == "Heading\n\nRésumé"
+                    assert saved.source_metadata["locators"][0]["style"] == "Heading 1"
         finally:
             async with engine.begin() as connection:
                 await connection.execute(

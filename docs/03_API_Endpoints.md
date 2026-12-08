@@ -13,7 +13,7 @@ All routes below use `/api/v1`. Private routes require a verified Supabase asymm
 | `GET /resources` | Paginated resource metadata | JWT | `limit`, `offset` → `ResourceRead[]` | owner filter | Persistence-only |
 | `GET /resources/{id}` | Read resource metadata | JWT | none → `ResourceRead` | owner filter | Persistence-only |
 | `POST /resources/{id}/refresh-title` | Retry a saved URL's title | JWT | none → `ResourceRead` | owner filter | Keeps the current title if lookup fails |
-| `POST /resources/{id}/extraction` | Extract a registered public HTML page or Markdown upload | JWT | optional `expected_run_id` → attempt status | owner filter and RLS | Commits the attempt before reading the source; repeat requests return the active or latest attempt |
+| `POST /resources/{id}/extraction` | Extract a registered public HTML page, Markdown upload, or DOCX upload | JWT | optional `expected_run_id` → attempt status | owner filter and RLS | Commits the attempt before reading the source; repeat requests return the active or latest attempt |
 | `GET /resources/{id}/extraction` | Read the latest extraction status and usable version ID | JWT | none → status | owner filter and RLS | Reports expired leases as interrupted |
 | `GET /resources/{id}/versions/{version_id}` | Read saved extracted text and provenance | JWT | none → version | owner filter and RLS | Private and non-cacheable |
 | `DELETE /resources/{id}` | Delete an owned resource | JWT | none → 204 | owner filter | Commits logical deletion and a private-object cleanup intent together; a Storage failure leaves cleanup pending. |
