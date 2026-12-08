@@ -136,6 +136,7 @@ class ResourceRead(BaseModel):
     kind: Literal["url", "upload"]
     submitted_url: str | None
     title: str | None
+    metadata: dict[str, Any] = Field(default_factory=dict, validation_alias="metadata_json")
     created_at: datetime
     updated_at: datetime
 

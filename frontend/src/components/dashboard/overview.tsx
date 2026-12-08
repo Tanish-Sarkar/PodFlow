@@ -12,6 +12,7 @@ import {
   deleteResource,
   refreshResourceTitle,
   registerResources,
+  uploadResource,
   splitResourceLines,
   describeResourceOutcome,
   resourceDisplayTitle,
@@ -487,6 +488,8 @@ export function DashboardOverview({
   const [duplicateNotice, setDuplicateNotice] = useState<string | null>(null);
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadMessage, setUploadMessage] = useState<string | null>(null);
 
   const loadSavedResources = useCallback(async () => {
     if (!accessToken) {
@@ -509,6 +512,23 @@ export function DashboardOverview({
       setLoadError(error instanceof Error ? error.message : "Could not load your resources.");
     }
   }, [accessToken]);
+
+  async function handleUpload(files: FileList | null) {
+    if (!accessToken || !files?.length) return;
+    setUploading(true);
+    const messages: string[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        await uploadResource(accessToken, file);
+        messages.push(`${file.name}: Registered`);
+      } catch (error) {
+        messages.push(`${file.name}: ${error instanceof Error ? error.message : "Upload failed."}`);
+      }
+    }
+    setUploadMessage(messages.join(" "));
+    await loadSavedResources();
+    setUploading(false);
+  }
 
   useEffect(() => {
     if (!accessToken) return;
@@ -616,6 +636,15 @@ export function DashboardOverview({
         outcomes={outcomes}
         onSubmit={handleRegister}
       />
+
+      <section className="rounded-xl border border-line bg-surface p-5" aria-labelledby="upload-heading">
+        <h2 id="upload-heading" className="text-[15px] font-semibold text-ink">Upload files</h2>
+        <p className="mt-1 text-[13px] text-muted">PDF, DOC, DOCX, or Markdown; up to 10 MB per file. Files are registered, not processed.</p>
+        <label htmlFor="resource-files" className="mt-3 block text-sm">Choose files</label>
+        <input id="resource-files" type="file" multiple accept=".pdf,.doc,.docx,.md,.markdown" disabled={!accessToken || uploading} className="mt-2 block text-sm" onChange={(event) => { void handleUpload(event.target.files); event.target.value = ""; }} />
+        {uploading && <p role="status">Uploading files…</p>}
+        {uploadMessage && <p role="status" className="mt-2 text-sm">{uploadMessage}</p>}
+      </section>
 
       {/* Resource list */}
       <ResourceList resources={resources} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} removingId={removingId} removeError={removeError} onRemove={(id) => void handleRemove(id)} registrationPending={isSubmitting} refreshingId={refreshingId} refreshMessage={refreshMessage} onRefreshTitle={(id) => void handleRefreshTitle(id)} />

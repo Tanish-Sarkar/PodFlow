@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     # Supabase
     supabase_url: str | None = None
     supabase_anon_key: SecretStr | None = None
+    supabase_publishable_key: SecretStr | None = None
     supabase_jwks_url: str | None = None
 
     # Google / OAuth

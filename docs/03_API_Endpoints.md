@@ -9,6 +9,7 @@ All routes below use `/api/v1`. Private routes require a verified Supabase asymm
 | `GET /auth/me` | Bootstrap profile idempotently and return it | JWT | none → `ProfileRead` | verified JWT subject | Implemented; requires reviewed/applied profile INSERT grant migration |
 | `POST /resources` | Availability-check and register one URL | JWT | `ResourceCreate` → `ResourceRead` | JWT owner | Synchronous; upload returns 501 |
 | `POST /resources/batch` | Validate, availability-check, deduplicate, and register pasted URLs | JWT | multiline `text` → per-line outcomes | JWT owner | A browser challenge permits registration with `availability_unverified`; optional indexed title lookup is best effort. No content extraction. |
+| `POST /resources/upload?filename=...` | Register a private PDF, DOC, DOCX or Markdown file | JWT | Raw file bytes, maximum 10 MiB → `ResourceRead`; duplicate contents return 409 | owner-scoped hash and private Storage path | Requires the private `resource-files` bucket and owner-scoped Storage policies; no content extraction. |
 | `GET /resources` | Paginated resource metadata | JWT | `limit`, `offset` → `ResourceRead[]` | owner filter | Persistence-only |
 | `GET /resources/{id}` | Read resource metadata | JWT | none → `ResourceRead` | owner filter | Persistence-only |
 | `POST /resources/{id}/refresh-title` | Retry a saved URL's title | JWT | none → `ResourceRead` | owner filter | Keeps the current title if lookup fails |

@@ -4,8 +4,23 @@ export interface Resource {
   kind: "url" | "upload";
   submitted_url: string | null;
   title: string | null;
+  metadata?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+}
+
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const ACCEPTED_UPLOAD_EXTENSIONS = [".pdf", ".doc", ".docx", ".md", ".markdown"];
+
+export function validateResourceFile(file: Pick<File, "name" | "size">): string | null {
+  const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0];
+  if (!extension || !ACCEPTED_UPLOAD_EXTENSIONS.includes(extension)) {
+    return "Choose a PDF, DOC, DOCX, or Markdown file.";
+  }
+  if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
+    return "Files must be smaller than 10 MB and cannot be empty.";
+  }
+  return null;
 }
 
 export type ResourceOutcomeStatus =
@@ -163,6 +178,25 @@ export function listResources(accessToken: string, fetcher?: Fetcher): Promise<R
 
 export function deleteResource(accessToken: string, resourceId: string, fetcher?: Fetcher): Promise<void> {
   return request<void>(`/resources/${encodeURIComponent(resourceId)}`, accessToken, { method: "DELETE" }, fetcher);
+}
+
+export async function uploadResource(accessToken: string, file: File): Promise<Resource> {
+  const validation = validateResourceFile(file);
+  if (validation) throw new ResourceApiError(validation, 422);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/resources/upload?filename=${encodeURIComponent(file.name)}`, {
+      method: "POST", headers: authHeaders(accessToken), body: file,
+    });
+  } catch {
+    throw new ResourceApiError("Could not reach PodFlow. Check your connection and try again.", null);
+  }
+  if (response.status === 409) throw new ResourceApiError("This file is already registered.", 409);
+  if (response.status === 401 || response.status === 403) throw new ResourceApiError("Sign in again to upload files.", response.status);
+  if (response.status === 413) throw new ResourceApiError("File exceeds the 10 MB limit.", 413);
+  if (response.status === 422) throw new ResourceApiError("This file is invalid or unsupported.", 422);
+  if (!response.ok) throw new ResourceApiError("Could not upload the file. Try again.", response.status);
+  return await response.json() as Resource;
 }
 
 export function refreshResourceTitle(accessToken: string, resourceId: string, fetcher?: Fetcher): Promise<Resource> {

@@ -29,6 +29,13 @@ def run_sync(coroutine):
     return asyncio.run(coroutine)
 
 
+class UploadRequest:
+    headers = {"authorization": "Bearer test-token"}
+
+    async def stream(self):
+        yield b"%PDF-1.7\nexample"
+
+
 class FakeResult:
     def __init__(self, scalar=None, scalars=(), rows=(), rowcount=1):
         self._scalar = scalar
@@ -65,6 +72,49 @@ class FakeSession:
 
     async def flush(self):
         return None
+
+
+def test_upload_duplicate_does_not_write_to_storage(monkeypatch):
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+    db = FakeSession([FakeResult(), FakeResult(scalar=object())])
+
+    async def unexpected_storage(*args):
+        pytest.fail("duplicate must not be uploaded")
+
+    monkeypatch.setattr(workflows, "storage_request", unexpected_storage)
+    with pytest.raises(HTTPException) as exc:
+        run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", user, db))
+    assert exc.value.status_code == 409
+
+
+def test_upload_creates_owned_resource_after_storage(monkeypatch):
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+    db = FakeSession([FakeResult(), FakeResult()])
+    calls = []
+
+    async def storage(*args):
+        calls.append(args)
+
+    monkeypatch.setattr(workflows, "storage_request", storage)
+    resource = run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", user, db))
+    assert resource.owner_id == user.auth_user_id
+    assert resource.title == "example.pdf"
+    assert calls[0][0] == "POST"
+    assert calls[0][1].startswith(f"{user.auth_user_id}/")
+    assert resource in db.added
+
+
+def test_delete_unowned_resource_never_touches_storage(monkeypatch):
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+    db = FakeSession([FakeResult()])
+
+    async def unexpected_storage(*args):
+        pytest.fail("unowned resource must not touch storage")
+
+    monkeypatch.setattr(workflows, "storage_request", unexpected_storage)
+    with pytest.raises(HTTPException) as exc:
+        run_sync(workflows.delete_resource(uuid.uuid4(), user, db, UploadRequest()))
+    assert exc.value.status_code == 404
 
 
 def test_private_route_auth_dependency_rejects_missing_and_invalid_bearer_tokens(monkeypatch):

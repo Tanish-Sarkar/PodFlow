@@ -5,8 +5,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import delete, func, select, update
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -49,6 +49,7 @@ from podflow.schemas.database import (
 from podflow.security.presentation_shares import generate_share_token
 from podflow.security.resource_probe import ProbeFailure, check_url_available
 from podflow.security.title_search import search_indexed_title
+from podflow.security.upload_storage import storage_request, validate_upload
 
 router = APIRouter(prefix="/api/v1", tags=["workflows"])
 private_router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -260,12 +261,60 @@ async def create_resources_batch(
     return ResourceBatchRead(results=[outcomes[number] for number, _ in lines])
 
 
+@private_router.post("/resources/upload", response_model=ResourceRead, status_code=201)
+async def upload_resource(
+    request: Request,
+    filename: str = Query(min_length=1, max_length=255),
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Resource:
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > 10 * 1024 * 1024:
+            raise HTTPException(413, "File exceeds the 10 MB limit")
+    content_type = validate_upload(filename, bytes(data))
+    digest = hashlib.sha256(data).hexdigest()
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                     {"key": f"{user.auth_user_id}:{digest}"})
+    existing = await db.execute(select(Resource).where(
+        Resource.owner_id == user.auth_user_id, Resource.kind == "upload",
+        Resource.metadata_json["sha256"].astext == digest,
+    ))
+    if existing.scalar_one_or_none() is not None:
+        raise HTTPException(409, "This file is already registered")
+    path = f"{user.auth_user_id}/{uuid.uuid4()}"
+    token = request.headers.get("authorization", "")
+    await storage_request("POST", path, token, bytes(data), content_type)
+    resource = Resource(owner_id=user.auth_user_id, kind="upload", title=filename,
+                        metadata_json={"sha256": digest, "storage_path": path})
+    db.add(resource)
+    try:
+        await db.flush()
+    except Exception:
+        await storage_request("DELETE", path, token)
+        raise
+    return resource
+
+
 @private_router.delete("/resources/{resource_id}", status_code=204)
 async def delete_resource(
     resource_id: uuid.UUID,
     user: UserProfile = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    request: Request = None,
 ) -> None:
+    found = await db.execute(select(Resource).where(
+        Resource.id == resource_id, Resource.owner_id == user.auth_user_id
+    ).with_for_update())
+    resource = found.scalar_one_or_none()
+    if resource is None:
+        raise HTTPException(404, "Resource not found")
+    if resource.kind == "upload":
+        path = resource.metadata_json.get("storage_path")
+        if not isinstance(path, str) or not path.startswith(f"{user.auth_user_id}/"):
+            raise HTTPException(500, "Invalid file storage reference")
+        await storage_request("DELETE", path, request.headers.get("authorization", ""))
     result = await db.execute(
         delete(Resource).where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
     )
