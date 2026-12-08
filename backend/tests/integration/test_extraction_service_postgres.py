@@ -1,0 +1,96 @@
+"""Exercise extraction transactions only against an explicitly disposable local database."""
+
+import asyncio
+import os
+import sys
+import uuid
+from datetime import UTC, datetime
+from urllib.parse import urlsplit
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from podflow.extraction.service import ExtractionError, complete_extraction, start_extraction
+from podflow.persistence.db.models.knowledge import ProcessingRun, Resource, ResourceVersion
+
+DATABASE_URL = os.getenv("PODFLOW_TEST_EXTRACTION_DATABASE_URL")
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Requires an explicitly disposable local database")
+def test_concurrent_attempts_and_version_reuse():
+    assert urlsplit(DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+
+    async def verify():
+        engine = create_async_engine(DATABASE_URL)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        owner, other, resource_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+        async def scoped_session():
+            session = sessions()
+            await session.execute(text("SET LOCAL ROLE podflow_runtime"))
+            await session.execute(
+                text("SELECT set_config('app.user_id', :owner, true)"), {"owner": str(owner)}
+            )
+            return session
+
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("INSERT INTO public.resources(id,owner_id,kind,submitted_url) "
+                         "VALUES (:id,:owner,'url','https://example.com/')"),
+                    {"id": resource_id, "owner": owner},
+                )
+
+            async def start():
+                async with await scoped_session() as session:
+                    result = await start_extraction(session, owner, resource_id)
+                    await session.commit()
+                    return result.run.id, result.started
+
+            first, second = await asyncio.gather(start(), start())
+            assert first[0] == second[0]
+            assert {first[1], second[1]} == {True, False}
+            async with await scoped_session() as session:
+                version = await complete_extraction(
+                    session, owner, resource_id, first[0], "Original text",
+                    {"parser": "test"}, "a" * 64, datetime.now(UTC),
+                )
+                version_id = version.id
+                await session.commit()
+            async with await scoped_session() as session:
+                retry = await start_extraction(session, owner, resource_id, first[0])
+                retry_id = retry.run.id
+                await session.commit()
+            async with await scoped_session() as session:
+                version = await complete_extraction(
+                    session, owner, resource_id, retry_id, "Original text",
+                    {"parser": "test"}, "b" * 64, datetime.now(UTC),
+                )
+                assert version.id == version_id
+                await session.commit()
+            async with await scoped_session() as session:
+                versions = (await session.execute(select(ResourceVersion))).scalars().all()
+                assert len(versions) == 1
+                with pytest.raises(ExtractionError, match="attempt_expired"):
+                    await complete_extraction(
+                        session, owner, resource_id, first[0], "Late result",
+                        {}, "c" * 64, datetime.now(UTC),
+                    )
+            async with sessions() as session:
+                await session.execute(text("SET LOCAL ROLE podflow_runtime"))
+                await session.execute(
+                    text("SELECT set_config('app.user_id', :owner, true)"), {"owner": str(other)}
+                )
+                assert (await session.execute(select(Resource))).scalars().all() == []
+                assert (await session.execute(select(ProcessingRun))).scalars().all() == []
+        finally:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("DELETE FROM public.resources WHERE id=:id"), {"id": resource_id}
+                )
+            await engine.dispose()
+
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(verify())
