@@ -15,6 +15,7 @@ from podflow.persistence.db.models import (
     Resource,
     ResourceChunk,
     ResourceVersion,
+    StorageOperation,
 )
 from podflow.schemas.database import (
     ArtifactVersionRead,
@@ -87,6 +88,20 @@ def test_extraction_attempt_target_and_active_run_index():
     predicate = str(index.dialect_options["postgresql"]["where"])
     assert "extraction_resource_id IS NOT NULL" in predicate
     assert "'queued'" in predicate and "'running'" in predicate
+
+
+def test_storage_operation_persists_owner_scoped_recovery_intents():
+    table = StorageOperation.__table__
+    assert next(iter(table.c.owner_id.foreign_keys)).target_fullname == "auth.users.id"
+    assert table.c.resource_id.nullable
+    assert _constraint("storage_operations", UniqueConstraint, "uq_storage_operations_kind_path")
+    assert (
+        _constraint("storage_operations", CheckConstraint, "ck_storage_operations_owner_path")
+        is not None
+    )
+    index = next(i for i in table.indexes if i.name == "uq_storage_operations_active_upload")
+    assert index.unique
+    assert "status = 'pending'" in str(index.dialect_options["postgresql"]["where"])
 
 
 def test_migration_declares_owner_policy_for_each_new_table():
