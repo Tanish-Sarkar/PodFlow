@@ -76,6 +76,19 @@ def test_artifact_versions_are_versioned_and_store_structured_content():
     assert KnowledgeArtifact.__table__.c.owner_id.nullable is False
 
 
+def test_extraction_attempt_target_and_active_run_index():
+    from podflow.persistence.db.models.knowledge import ProcessingRun
+
+    table = ProcessingRun.__table__
+    assert table.c.extraction_resource_id.nullable
+    assert table.c.lease_expires_at.nullable
+    index = next(i for i in table.indexes if i.name == "uq_processing_runs_active_extraction")
+    assert index.unique
+    predicate = str(index.dialect_options["postgresql"]["where"])
+    assert "extraction_resource_id IS NOT NULL" in predicate
+    assert "'queued'" in predicate and "'running'" in predicate
+
+
 def test_migration_declares_owner_policy_for_each_new_table():
     migration_path = (
         Path(__file__).parents[3]

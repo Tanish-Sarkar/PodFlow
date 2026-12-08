@@ -123,6 +123,15 @@ class ProcessingRun(Base, TimestampMixin):
             name="ck_processing_runs_timing",
         ),
         Index("ix_processing_runs_owner_created", "owner_id", "created_at"),
+        Index(
+            "uq_processing_runs_active_extraction",
+            "extraction_resource_id",
+            unique=True,
+            postgresql_where=sql_text(
+                "extraction_resource_id IS NOT NULL AND status IN ('queued', 'running')"
+            ),
+        ),
+        Index("ix_processing_runs_extraction_created", "extraction_resource_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -130,6 +139,10 @@ class ProcessingRun(Base, TimestampMixin):
         ForeignKey("auth.users.id", ondelete="CASCADE"), nullable=False
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    extraction_resource_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("resources.id", ondelete="CASCADE")
+    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     model_metadata: Mapped[dict[str, Any]] = mapped_column(

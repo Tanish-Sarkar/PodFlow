@@ -1,5 +1,10 @@
 # PodFlow Database Schema and Migration Guide
 
+Migration `0007_add_extraction_targets.py` adds an optional resource target and lease
+expiry to processing runs. An owner-scoped policy validates the target, and a partial
+unique index permits one queued or running extraction per resource. Existing runs have
+no target. The migration must be applied through the normal deployment process.
+
 This document records the initial persistence design in `backend/`. It is an incremental migration after the repository's existing profile/workspace revisions; it does not claim that a configured Supabase database has been inspected or migrated.
 
 ## Repository audit
