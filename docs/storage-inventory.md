@@ -22,3 +22,10 @@ Keep both credentials private and configure the ordinary Supabase URL and API ke
 The command skips keys referenced by resources, pending uploads, recent upload leases,
 and deletion intents less than ten minutes old. A failed or ambiguous Storage response
 leaves the deletion pending for investigation or another retry.
+
+Add `--include-abandoned-uploads` to inspect expired upload intents as well.
+With `--apply`, an unreferenced intent is eligible only after its lease and the
+ten-minute grace period have elapsed. The intent row is locked during the Storage
+request so a retry cannot finalize it concurrently. Successful cleanup marks the
+intent aborted and retains its record, allowing later runs to check for late writes.
+Ambiguous Storage responses leave the record available for later investigation.

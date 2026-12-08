@@ -88,3 +88,36 @@ def test_eligible_delete_succeeds_or_remains_pending(monkeypatch):
 def test_rejects_database_role_without_global_visibility():
     with pytest.raises(PermissionError):
         asyncio.run(reconcile.retry_pending_deletions(Session([False]), ""))
+
+
+def test_abandoned_upload_cleanup_preserves_referenced_objects(monkeypatch):
+    deleted = []
+
+    async def remove(method, path, token):
+        deleted.append(path)
+
+    monkeypatch.setattr(reconcile, "storage_request", remove)
+    referenced = operation()
+    abandoned = operation()
+    abandoned.storage_path = "owner/abandoned"
+    session = Session([True, NOW, [referenced, abandoned], uuid.uuid4(), None])
+    result = asyncio.run(reconcile.retry_abandoned_uploads(
+        session, "Bearer operator", apply=True
+    ))
+    assert result == {"candidates": 2, "eligible": 1, "removed": 1, "failed": 0}
+    assert referenced.status == "pending"
+    assert abandoned.status == "aborted"
+    assert deleted == ["owner/abandoned"]
+
+
+def test_abandoned_upload_failure_retains_tombstone(monkeypatch):
+    async def failed(*args):
+        raise HTTPException(502, "ambiguous")
+
+    monkeypatch.setattr(reconcile, "storage_request", failed)
+    item = operation()
+    result = asyncio.run(reconcile.retry_abandoned_uploads(
+        Session([True, NOW, [item], None]), "Bearer operator", apply=True
+    ))
+    assert result["failed"] == 1
+    assert item.status == "pending" and item.last_error_code == "storage_request_failed"

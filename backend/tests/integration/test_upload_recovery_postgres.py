@@ -173,3 +173,114 @@ def test_reconciler_skips_referenced_object(monkeypatch):
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     asyncio.run(verify())
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Requires an explicitly disposable local database")
+def test_abandoned_upload_reconciliation_keeps_tombstone(monkeypatch):
+    assert urlsplit(DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+    deleted = []
+
+    async def remove(method, path, token):
+        deleted.append(path)
+
+    monkeypatch.setattr(reconcile, "storage_request", remove)
+
+    async def verify():
+        engine = create_async_engine(DATABASE_URL)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        owner = uuid.uuid4()
+        old = datetime.now(UTC) - timedelta(hours=1)
+        path = f"{owner}/abandoned"
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": owner}
+                )
+            async with sessions.begin() as session:
+                session.add(StorageOperation(
+                    id=uuid.uuid4(), owner_id=owner, kind="upload", status="pending",
+                    storage_path=path, content_hash="b" * 64, expected_size=3,
+                    created_at=old, lease_expires_at=old,
+                ))
+            async with sessions.begin() as session:
+                counts = await reconcile.retry_abandoned_uploads(
+                    session, "Bearer authorized", apply=True
+                )
+                assert counts["removed"] == 1
+            async with sessions() as session:
+                saved = (await session.execute(select(StorageOperation).where(
+                    StorageOperation.storage_path == path
+                ))).scalar_one()
+                assert saved.status == "aborted"
+            assert deleted == [path]
+        finally:
+            async with engine.begin() as connection:
+                await connection.execute(text("DELETE FROM auth.users WHERE id=:id"), {"id": owner})
+            await engine.dispose()
+
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(verify())
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Requires an explicitly disposable local database")
+def test_upload_retry_waits_for_abandoned_cleanup(monkeypatch):
+    assert urlsplit(DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+
+    async def verify():
+        engine = create_async_engine(DATABASE_URL)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        owner = uuid.uuid4()
+        operation_id = uuid.uuid4()
+        old = datetime.now(UTC) - timedelta(hours=1)
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def remove(method, path, token):
+            entered.set()
+            await release.wait()
+
+        monkeypatch.setattr(reconcile, "storage_request", remove)
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": owner}
+                )
+            async with sessions.begin() as session:
+                session.add(StorageOperation(
+                    id=operation_id, owner_id=owner, kind="upload", status="pending",
+                    storage_path=f"{owner}/old", content_hash="d" * 64, expected_size=3,
+                    created_at=old, lease_expires_at=old,
+                ))
+
+            async def clean():
+                async with sessions.begin() as session:
+                    await reconcile.retry_abandoned_uploads(session, "Bearer operator", apply=True)
+
+            async def retry():
+                async with sessions.begin() as session:
+                    await session.execute(text("SET LOCAL ROLE podflow_runtime"))
+                    await session.execute(
+                        text("SELECT set_config('app.user_id', :owner, true)"),
+                        {"owner": str(owner)},
+                    )
+                    operation = await reserve_upload(session, owner, "d" * 64, 3)
+                    return operation.id, operation.storage_path
+
+            cleaning = asyncio.create_task(clean())
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            retrying = asyncio.create_task(retry())
+            await asyncio.sleep(0.1)
+            assert not retrying.done()
+            release.set()
+            await cleaning
+            new_id, new_path = await retrying
+            assert new_id != operation_id and new_path != f"{owner}/old"
+        finally:
+            release.set()
+            async with engine.begin() as connection:
+                await connection.execute(text("DELETE FROM auth.users WHERE id=:id"), {"id": owner})
+            await engine.dispose()
+
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(verify())
