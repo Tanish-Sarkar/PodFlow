@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FaFilePdf, FaFileWord, FaMarkdown } from "react-icons/fa";
 import {
   MOCK_ARTIFACTS,
   MOCK_STATS,
@@ -79,6 +80,9 @@ function ResourceEntryPanel({
   error,
   outcomes,
   onSubmit,
+  uploading,
+  uploadMessage,
+  onUpload,
 }: {
   isSubmitting: boolean;
   isRemoving: boolean;
@@ -86,11 +90,18 @@ function ResourceEntryPanel({
   error: string | null;
   outcomes: ResourceOutcome[];
   onSubmit: (text: string) => Promise<boolean>;
+  uploading: boolean;
+  uploadMessage: string | null;
+  onUpload: (files: FileList | null) => void;
 }) {
+  const [mode, setMode] = useState<"url" | "file">("url");
+  const [dragging, setDragging] = useState(false);
   const [value, setValue] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [outcomeLines, setOutcomeLines] = useState<Array<{ lineNumber: number; value: string }>>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadDisabled = authRequired || uploading || isRemoving || isSubmitting;
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -130,12 +141,17 @@ function ResourceEntryPanel({
             Add resources
           </h2>
           <p className="mt-0.5 text-[13px] text-muted">
-            Paste one URL per line. Empty lines are ignored.
+            {mode === "url" ? "Paste one URL per line. Empty lines are ignored." : "Choose files from your device to register as resources."}
           </p>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} noValidate>
+      <div role="group" aria-label="Resource source" className="mb-4 inline-flex rounded-lg border border-line bg-paper p-1">
+        <button type="button" aria-pressed={mode === "url"} onClick={() => setMode("url")} className={cn("rounded-md px-4 py-2 text-sm font-medium", mode === "url" ? "bg-surface text-primary shadow-sm" : "text-muted")}>Links</button>
+        <button type="button" aria-pressed={mode === "file"} onClick={() => setMode("file")} className={cn("rounded-md px-4 py-2 text-sm font-medium", mode === "file" ? "bg-surface text-primary shadow-sm" : "text-muted")}>From device</button>
+      </div>
+
+      {mode === "url" ? <form onSubmit={handleSubmit} noValidate>
         <div className="relative">
           <label htmlFor="resource-urls" className="sr-only">
             Resource URLs, one per line
@@ -184,9 +200,21 @@ function ResourceEntryPanel({
             {isSubmitting ? "Registering…" : authRequired ? "Sign-in required" : <><PlusIcon className="size-4" /> Register URLs</>}
           </button>
         </div>
-      </form>
+      </form> : <div>
+        <input ref={fileInputRef} id="resource-files" type="file" multiple accept=".pdf,.doc,.docx,.md,.markdown" disabled={uploadDisabled} className="sr-only" tabIndex={-1} onChange={(event) => { onUpload(event.target.files); event.target.value = ""; }} />
+        <button type="button" disabled={uploadDisabled} onClick={() => fileInputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); if (!uploadDisabled) setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); if (!uploadDisabled) onUpload(event.dataTransfer.files); }} className={cn("flex min-h-40 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60", dragging ? "border-primary bg-primary/5" : "border-line bg-paper hover:border-primary")}>
+          <PlusIcon className="size-7 text-primary" />
+          <span className="text-sm font-semibold text-ink">Add your files here</span>
+          <span className="text-xs text-muted">Drag and drop files, or click to browse</span>
+          <span className="text-xs text-muted">PDF, DOC, DOCX, or Markdown · 10 MB per file</span>
+        </button>
+        <p className="mt-3 text-xs text-muted">Files are registered, not processed.</p>
+        {authRequired && <p role="alert" className="mt-2 text-xs text-red-600">Sign in with a real account to upload files.</p>}
+        {uploading && <p role="status" className="mt-2 text-sm text-muted">Uploading files…</p>}
+        {uploadMessage && <p role="status" className="mt-2 text-sm">{uploadMessage}</p>}
+      </div>}
 
-      {outcomes.length > 0 && (
+      {mode === "url" && outcomes.length > 0 && (
         <div className="mt-4 border-t border-line pt-4">
           <p className="mb-2 text-[12px] font-medium uppercase tracking-wide text-muted" aria-live="polite">
             Registration results
@@ -217,6 +245,18 @@ function ResourceEntryPanel({
 function ResourceIcon({ resource }: { resource: Resource }) {
   const [failed, setFailed] = useState(false);
   const favicon = resourceFaviconUrl(resource);
+  const extension = resource.kind === "upload" ? resource.title?.split(".").pop()?.toLowerCase() : null;
+  const fileType = extension === "pdf" ? { Icon: FaFilePdf, color: "bg-red-50 text-red-600" }
+    : extension === "doc" || extension === "docx" ? { Icon: FaFileWord, color: "bg-blue-50 text-blue-600" }
+    : extension === "md" || extension === "markdown" ? { Icon: FaMarkdown, color: "bg-slate-100 text-slate-700" }
+    : null;
+  if (fileType) {
+    return (
+      <div className={cn("flex size-10 shrink-0 items-center justify-center rounded-lg", fileType.color)} aria-hidden="true">
+        <fileType.Icon className="size-5" />
+      </div>
+    );
+  }
   return (
     <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sky-100 text-sky-600" aria-hidden="true">
       {favicon && !failed ? (
@@ -629,22 +669,16 @@ export function DashboardOverview({
 
       {/* Resource entry */}
       <ResourceEntryPanel
-        isSubmitting={isSubmitting}
+        isSubmitting={isSubmitting || uploading}
         isRemoving={removingId !== null}
         authRequired={!accessToken || visibleLoadState === "auth_required"}
         error={requestError}
         outcomes={outcomes}
         onSubmit={handleRegister}
+        uploading={uploading}
+        uploadMessage={uploadMessage}
+        onUpload={(files) => void handleUpload(files)}
       />
-
-      <section className="rounded-xl border border-line bg-surface p-5" aria-labelledby="upload-heading">
-        <h2 id="upload-heading" className="text-[15px] font-semibold text-ink">Upload files</h2>
-        <p className="mt-1 text-[13px] text-muted">PDF, DOC, DOCX, or Markdown; up to 10 MB per file. Files are registered, not processed.</p>
-        <label htmlFor="resource-files" className="mt-3 block text-sm">Choose files</label>
-        <input id="resource-files" type="file" multiple accept=".pdf,.doc,.docx,.md,.markdown" disabled={!accessToken || uploading} className="mt-2 block text-sm" onChange={(event) => { void handleUpload(event.target.files); event.target.value = ""; }} />
-        {uploading && <p role="status">Uploading files…</p>}
-        {uploadMessage && <p role="status" className="mt-2 text-sm">{uploadMessage}</p>}
-      </section>
 
       {/* Resource list */}
       <ResourceList resources={resources} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} removingId={removingId} removeError={removeError} onRemove={(id) => void handleRemove(id)} registrationPending={isSubmitting} refreshingId={refreshingId} refreshMessage={refreshMessage} onRefreshTitle={(id) => void handleRefreshTitle(id)} />

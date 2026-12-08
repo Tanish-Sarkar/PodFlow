@@ -137,6 +137,11 @@ class ResourceRead(BaseModel):
     submitted_url: str | None
     title: str | None
     metadata: dict[str, Any] = Field(default_factory=dict, validation_alias="metadata_json")
+
+    @field_validator("metadata", mode="before")
+    @classmethod
+    def default_metadata(cls, value: Any) -> Any:
+        return {} if value is None else value
     created_at: datetime
     updated_at: datetime
 
