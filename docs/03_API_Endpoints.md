@@ -40,6 +40,15 @@ Retrieval, assistant answers and citations, generated presentations, exports, ne
 
 For sites returning a browser verification challenge, `SEARXNG_URL` optionally enables a server-side SearXNG title lookup. The backend sends only query-free URL origins and paths and accepts only exact origin and path matches. Without a configured service or matching indexed page the URL is still registered with no title and its availability is unverified. This lookup does not grant access to, or extract, the page content.
 
+Markdown extraction preserves UTF-8 source text and line ranges. DOCX extraction preserves
+body paragraphs and table cells with block and cell locators. PDF extraction preserves page
+numbers, identifies pages without text, and does not run OCR. Results may be truncated at
+complete blocks or pages and are marked accordingly. Legacy DOC extraction is unsupported.
+If product demand justifies it, evaluate LibreOffice headless conversion in an isolated,
+network-disabled process with a fresh profile, disabled macros, bounded time and disk, and
+cleanup of temporary files. Evaluate OCRmyPDF separately for scans, including its OCR engine,
+rasterizer, language data, resource cost, and deployment packaging.
+
 The local development instance uses the ignored `tmp/searxng/compose.yml` and is bound to `127.0.0.1:8088`. Start it with `docker compose -f tmp/searxng/compose.yml up -d`. The optional ngrok tunnel is protected by the local, ignored `tmp/searxng/ngrok-policy.yml`; never commit or publish that file. A backend deployed on another host needs its own HTTPS `SEARXNG_URL` and corresponding `SEARXNG_USERNAME` and `SEARXNG_PASSWORD` secrets. The tunnel and local computer must remain running, and upstream search providers may rate-limit or omit results.
 
 `DATABASE_URL` is the restricted `podflow_app` runtime login; `ALEMBIC_DATABASE_URL` is migration-only and is not part of FastAPI `Settings`. A forward migration validates the runtime login's role flags/table ownership and grants membership in `podflow_runtime`; API transactions then switch role and set the verified subject transaction-locally. A preceding additive migration grants profile INSERT and conversation-attachment DELETE. Neither migration has been applied to Supabase. Shares use a fixed 24-hour TTL; every resolution returns only the snapshot and has browser/proxy/CDN no-store headers. Uvicorn access logs redact the bearer token path segment. Other infrastructure access logs must independently be configured to redact the `/api/v1/shares/{token}` segment.

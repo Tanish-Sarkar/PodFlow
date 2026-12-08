@@ -160,3 +160,12 @@ def test_markdown_attempt_rejects_other_owner_path():
     )
     with pytest.raises(ExtractionError, match="invalid_storage_reference"):
         asyncio.run(start_extraction(Session(upload), OWNER, RESOURCE))
+
+
+def test_legacy_doc_attempt_has_clear_unsupported_status():
+    upload = Resource(
+        id=RESOURCE, owner_id=OWNER, kind="upload", title="legacy.doc",
+        metadata_json={"storage_path": f"{OWNER}/file", "sha256": "a" * 64},
+    )
+    with pytest.raises(ExtractionError, match="unsupported_source"):
+        asyncio.run(start_extraction(Session(upload), OWNER, RESOURCE))
