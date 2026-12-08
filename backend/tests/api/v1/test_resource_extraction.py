@@ -35,7 +35,8 @@ def test_start_commits_attempt_before_network_work(monkeypatch):
     async def start(db, owner, resource, expected):
         events.append("start")
         return SimpleNamespace(
-            run=SimpleNamespace(id=run_id), started=True, submitted_url="https://example.com/"
+            run=SimpleNamespace(id=run_id), started=True, submitted_url="https://example.com/",
+            storage_path=None, source_name=None, source_hash=None,
         )
 
     async def execute(owner, resource, attempt, url):

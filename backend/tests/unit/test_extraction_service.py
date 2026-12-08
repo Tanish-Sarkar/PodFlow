@@ -58,7 +58,7 @@ def test_first_attempt_uses_database_clock_and_starts_with_lease():
     db = Session(resource(), None, NOW)
     result = asyncio.run(start_extraction(db, OWNER, RESOURCE))
     assert result.started and result.submitted_url == "https://example.com/"
-    assert result.run.lease_expires_at == NOW + timedelta(seconds=30)
+    assert result.run.lease_expires_at == NOW + timedelta(seconds=60)
 
 
 def test_active_attempt_is_reused():
@@ -140,3 +140,23 @@ def test_completion_creates_next_version_with_provenance():
 def test_missing_owned_resource_is_rejected():
     with pytest.raises(ExtractionError, match="resource_not_found"):
         asyncio.run(start_extraction(Session(None), OWNER, RESOURCE))
+
+
+def test_markdown_attempt_uses_valid_owner_storage_reference():
+    upload = Resource(
+        id=RESOURCE, owner_id=OWNER, kind="upload", title="notes.md",
+        metadata_json={"storage_path": f"{OWNER}/file", "sha256": "a" * 64},
+    )
+    result = asyncio.run(start_extraction(Session(upload, None, NOW), OWNER, RESOURCE))
+    assert result.started
+    assert result.storage_path == f"{OWNER}/file"
+    assert result.source_hash == "a" * 64
+
+
+def test_markdown_attempt_rejects_other_owner_path():
+    upload = Resource(
+        id=RESOURCE, owner_id=OWNER, kind="upload", title="notes.md",
+        metadata_json={"storage_path": f"{uuid.uuid4()}/file", "sha256": "a" * 64},
+    )
+    with pytest.raises(ExtractionError, match="invalid_storage_reference"):
+        asyncio.run(start_extraction(Session(upload), OWNER, RESOURCE))

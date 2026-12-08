@@ -1,4 +1,7 @@
 import asyncio
+import hashlib
+import uuid
+from contextlib import asynccontextmanager
 
 import pytest
 
@@ -41,3 +44,89 @@ def test_parser_slot_remains_occupied_until_thread_finishes(monkeypatch):
         assert not orchestration._parser_slots.locked()
 
     asyncio.run(check())
+
+
+def test_markdown_source_is_preserved_with_line_provenance(monkeypatch):
+    source = "# Heading\n\nCode: café\n"
+    body = source.encode("utf-8")
+    recorded = {}
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        @asynccontextmanager
+        async def begin(self):
+            yield
+
+        async def execute(self, statement):
+            pass
+
+    async def read(method, path, authorization):
+        assert method == "GET"
+        assert authorization == "Bearer user-token"
+        return body
+
+    async def set_user(db, owner):
+        pass
+
+    async def complete(db, owner, resource, run, text, metadata, digest, fetched_at):
+        recorded.update(text=text, metadata=metadata, digest=digest)
+
+    monkeypatch.setattr(orchestration, "async_session_maker", Session)
+    monkeypatch.setattr(orchestration, "storage_request", read)
+    monkeypatch.setattr(orchestration, "set_rls_user", set_user)
+    monkeypatch.setattr(orchestration, "complete_extraction", complete)
+    asyncio.run(orchestration.execute_extraction(
+        uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), None,
+        storage_path="owner/file", source_name="notes.md",
+        source_hash=hashlib.sha256(body).hexdigest(), authorization="Bearer user-token",
+    ))
+    assert recorded["text"] == source
+    assert recorded["metadata"]["locators"] == [{"kind": "lines", "start": 1, "end": 3}]
+    assert recorded["digest"] == hashlib.sha256(body).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_hash", "code"),
+    [(b"wrong", "a" * 64, "source_hash_mismatch"),
+     (b"\xff", hashlib.sha256(b"\xff").hexdigest(), "invalid_utf8")],
+)
+def test_invalid_markdown_records_failure(monkeypatch, body, expected_hash, code):
+    recorded = []
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        @asynccontextmanager
+        async def begin(self):
+            yield
+
+        async def execute(self, statement):
+            pass
+
+    async def read(*args):
+        return body
+
+    async def set_user(db, owner):
+        pass
+
+    async def fail(db, owner, resource, run, failure_code):
+        recorded.append(failure_code)
+
+    monkeypatch.setattr(orchestration, "async_session_maker", Session)
+    monkeypatch.setattr(orchestration, "storage_request", read)
+    monkeypatch.setattr(orchestration, "set_rls_user", set_user)
+    monkeypatch.setattr(orchestration, "fail_extraction", fail)
+    asyncio.run(orchestration.execute_extraction(
+        uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), None,
+        storage_path="owner/file", source_name="notes.md", source_hash=expected_hash,
+    ))
+    assert recorded == [code]

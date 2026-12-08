@@ -4,7 +4,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import select, text
 
@@ -76,7 +76,7 @@ async def extraction_status(
 
 @router.post("/{resource_id}/extraction")
 async def extract_resource(
-    resource_id: uuid.UUID, body: ExtractionRequest, response: Response,
+    resource_id: uuid.UUID, body: ExtractionRequest, response: Response, request: Request,
     owner_id: uuid.UUID = Depends(get_verified_subject),
 ):
     response.headers.update(NO_STORE)
@@ -86,11 +86,21 @@ async def extract_resource(
             run_id = attempt.run.id
             started = attempt.started
             submitted_url = attempt.submitted_url
+            storage_path = attempt.storage_path
+            source_name = attempt.source_name
+            source_hash = attempt.source_hash
     except ExtractionError as exc:
         status_code = 404 if exc.code == "resource_not_found" else 422
         raise HTTPException(status_code, exc.code, headers=NO_STORE) from exc
     if started:
-        await execute_extraction(owner_id, resource_id, run_id, submitted_url)
+        if storage_path is None:
+            await execute_extraction(owner_id, resource_id, run_id, submitted_url)
+        else:
+            await execute_extraction(
+                owner_id, resource_id, run_id, None, storage_path=storage_path,
+                source_name=source_name, source_hash=source_hash,
+                authorization=request.headers.get("authorization", ""),
+            )
     async with _transaction(owner_id) as db:
         result = await _status(db, owner_id, resource_id)
     if result["status"] in {"queued", "running"}:

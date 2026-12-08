@@ -16,7 +16,7 @@ from podflow.persistence.db.models.knowledge import (
     ResourceVersion,
 )
 
-LEASE_DURATION = timedelta(seconds=30)
+LEASE_DURATION = timedelta(seconds=60)
 MAX_TEXT_BYTES = 256 * 1024
 MAX_METADATA_BYTES = 32 * 1024
 MAX_VERSIONS = 10
@@ -33,6 +33,9 @@ class StartResult:
     run: ProcessingRun
     started: bool
     submitted_url: str | None
+    storage_path: str | None = None
+    source_name: str | None = None
+    source_hash: str | None = None
 
 
 async def _lock_resource(db: AsyncSession, owner_id: uuid.UUID, resource_id: uuid.UUID):
@@ -59,7 +62,22 @@ async def start_extraction(
 ) -> StartResult:
     """Start or return an attempt; caller commits before executing external work."""
     resource = await _lock_resource(db, owner_id, resource_id)
-    if resource.kind != "url" or not resource.submitted_url:
+    storage_path = None
+    source_hash = None
+    if resource.kind == "upload":
+        if not resource.title or not resource.title.lower().endswith((".md", ".markdown")):
+            raise ExtractionError("unsupported_source")
+        storage_path = resource.metadata_json.get("storage_path")
+        source_hash = resource.metadata_json.get("sha256")
+        if (
+            not isinstance(storage_path, str)
+            or not storage_path.startswith(f"{owner_id}/")
+            or not isinstance(source_hash, str)
+            or len(source_hash) != 64
+            or any(char not in "0123456789abcdef" for char in source_hash)
+        ):
+            raise ExtractionError("invalid_storage_reference")
+    elif resource.kind != "url" or not resource.submitted_url:
         raise ExtractionError("unsupported_source")
     latest = (
         await db.execute(
@@ -96,7 +114,7 @@ async def start_extraction(
     )
     db.add(run)
     await db.flush()
-    return StartResult(run, True, resource.submitted_url)
+    return StartResult(run, True, resource.submitted_url, storage_path, resource.title, source_hash)
 
 
 async def _active_run(

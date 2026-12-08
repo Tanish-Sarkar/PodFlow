@@ -1,6 +1,7 @@
 """Exercise extraction transactions only against an explicitly disposable local database."""
 
 import asyncio
+import hashlib
 import os
 import sys
 import uuid
@@ -11,6 +12,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from podflow.extraction import orchestration
 from podflow.extraction.service import ExtractionError, complete_extraction, start_extraction
 from podflow.persistence.db.models.knowledge import ProcessingRun, Resource, ResourceVersion
 
@@ -84,6 +86,64 @@ def test_concurrent_attempts_and_version_reuse():
                 )
                 assert (await session.execute(select(Resource))).scalars().all() == []
                 assert (await session.execute(select(ProcessingRun))).scalars().all() == []
+        finally:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("DELETE FROM public.resources WHERE id=:id"), {"id": resource_id}
+                )
+            await engine.dispose()
+
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    asyncio.run(verify())
+
+
+@pytest.mark.skipif(not DATABASE_URL, reason="Requires an explicitly disposable local database")
+def test_markdown_extraction_persists_original_text(monkeypatch):
+    assert urlsplit(DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
+    body = "# Heading\n\nRésumé\n".encode()
+    digest = hashlib.sha256(body).hexdigest()
+    owner, resource_id = uuid.uuid4(), uuid.uuid4()
+
+    async def read(method, path, authorization):
+        assert method == "GET" and path == f"{owner}/file"
+        return body
+
+    monkeypatch.setattr(orchestration, "storage_request", read)
+
+    async def verify():
+        engine = create_async_engine(DATABASE_URL)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(orchestration, "async_session_maker", sessions)
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("INSERT INTO public.resources(id,owner_id,kind,title,metadata) "
+                         "VALUES (:id,:owner,'upload','notes.md',"
+                         "jsonb_build_object('storage_path',CAST(:path AS text),"
+                         "'sha256',CAST(:digest AS text)))"),
+                    {"id": resource_id, "owner": owner, "path": f"{owner}/file", "digest": digest},
+                )
+            async with sessions() as session:
+                await session.execute(text("SET LOCAL ROLE podflow_runtime"))
+                await session.execute(
+                    text("SELECT set_config('app.user_id', :owner, true)"), {"owner": str(owner)}
+                )
+                attempt = await start_extraction(session, owner, resource_id)
+                await session.commit()
+            await orchestration.execute_extraction(
+                owner, resource_id, attempt.run.id, None, storage_path=attempt.storage_path,
+                source_name=attempt.source_name, source_hash=attempt.source_hash,
+                authorization="Bearer test-token",
+            )
+            async with sessions() as session:
+                await session.execute(text("SET LOCAL ROLE podflow_runtime"))
+                await session.execute(
+                    text("SELECT set_config('app.user_id', :owner, true)"), {"owner": str(owner)}
+                )
+                saved = (await session.execute(select(ResourceVersion))).scalar_one()
+                assert saved.extracted_text == body.decode()
+                assert saved.source_metadata["locators"][0]["end"] == 3
         finally:
             async with engine.begin() as connection:
                 await connection.execute(

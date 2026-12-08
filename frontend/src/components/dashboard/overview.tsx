@@ -324,10 +324,10 @@ function ResourceList({
               <p className="truncate text-[14px] font-medium text-ink">{resourceDisplayTitle(resource)}</p>
               {resource.submitted_url && <p className="truncate text-[12px] text-muted">{resource.submitted_url}</p>}
             </div>
-            {resource.kind === "url" && accessToken && (
+            {(resource.kind === "url" || /\.(md|markdown)$/i.test(resource.title ?? "")) && accessToken && (
               <ResourceExtraction accessToken={accessToken} resourceId={resource.id} />
             )}
-            {resource.kind === "upload" && (
+            {resource.kind === "upload" && !/\.(md|markdown)$/i.test(resource.title ?? "") && (
               <p className="w-full text-xs text-muted">File extraction is not available yet.</p>
             )}
             <div className="flex flex-wrap items-center gap-2">
