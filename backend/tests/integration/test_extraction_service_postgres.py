@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from podflow.extraction import orchestration
 from podflow.extraction.service import ExtractionError, complete_extraction, start_extraction
 from podflow.persistence.db.models.knowledge import ProcessingRun, Resource, ResourceVersion
+from tests.unit.test_pdf_parser import pdf_bytes
 
 DATABASE_URL = os.getenv("PODFLOW_TEST_EXTRACTION_DATABASE_URL")
 
@@ -101,19 +102,21 @@ def test_concurrent_attempts_and_version_reuse():
 
 
 @pytest.mark.skipif(not DATABASE_URL, reason="Requires an explicitly disposable local database")
-@pytest.mark.parametrize("source_type", ["markdown", "docx"])
+@pytest.mark.parametrize("source_type", ["markdown", "docx", "pdf"])
 def test_upload_extraction_persists_text(monkeypatch, source_type):
     assert urlsplit(DATABASE_URL).hostname in {"localhost", "127.0.0.1", "::1"}
-    filename = "notes.md" if source_type == "markdown" else "notes.docx"
+    filename = {"markdown": "notes.md", "docx": "notes.docx", "pdf": "notes.pdf"}[source_type]
     if source_type == "markdown":
         body = "# Heading\n\nRésumé\n".encode()
-    else:
+    elif source_type == "docx":
         document = Document()
         document.add_heading("Heading", level=1)
         document.add_paragraph("Résumé")
         output = io.BytesIO()
         document.save(output)
         body = output.getvalue()
+    else:
+        body = pdf_bytes(["First page", None, "Third page"])
     digest = hashlib.sha256(body).hexdigest()
     owner, resource_id = uuid.uuid4(), uuid.uuid4()
 
@@ -158,9 +161,12 @@ def test_upload_extraction_persists_text(monkeypatch, source_type):
                 if source_type == "markdown":
                     assert saved.extracted_text == body.decode()
                     assert saved.source_metadata["locators"][0]["end"] == 3
-                else:
+                elif source_type == "docx":
                     assert saved.extracted_text == "Heading\n\nRésumé"
                     assert saved.source_metadata["locators"][0]["style"] == "Heading 1"
+                else:
+                    assert [loc["page"] for loc in saved.source_metadata["locators"]] == [1, 3]
+                    assert saved.source_metadata["textless_pages"] == [2]
         finally:
             async with engine.begin() as connection:
                 await connection.execute(

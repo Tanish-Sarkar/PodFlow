@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from podflow.extraction.docx_parser import extract_docx
 from podflow.extraction.html_parser import extract_html_text
+from podflow.extraction.pdf_parser import extract_pdf
 from podflow.extraction.service import (
     MAX_TEXT_BYTES,
     ExtractionError,
@@ -32,8 +33,19 @@ async def _parse(body: bytes, url: str) -> str | None:
 async def _run_parser(parser, *args):
     await _parser_slots.acquire()
     task = asyncio.create_task(asyncio.to_thread(parser, *args))
-    task.add_done_callback(lambda _: _parser_slots.release())
-    return await asyncio.wait_for(asyncio.shield(task), timeout=_parse_timeout)
+
+    def release_slot(completed):
+        _parser_slots.release()
+        if not completed.cancelled():
+            completed.exception()
+
+    task.add_done_callback(release_slot)
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=_parse_timeout)
+    except (TimeoutError, ExtractionError):
+        raise
+    except Exception as exc:
+        raise ExtractionError("parser_failed") from exc
 
 
 def _bounded_text(value: str) -> tuple[str, bool]:
@@ -45,6 +57,25 @@ def _bounded_text(value: str) -> tuple[str, bool]:
     if boundary <= 0:
         raise ExtractionError("text_too_large")
     return prefix[:boundary], True
+
+
+def _text_locators(value: str) -> list[dict]:
+    locators = []
+    offset = 0
+    for line in value.splitlines(keepends=True):
+        content = line.rstrip("\r\n")
+        if content:
+            if len(locators) == 255:
+                locators.append({
+                    "kind": "text_block", "ordinal": 256, "start": offset, "end": len(value),
+                })
+                break
+            locators.append({
+                "kind": "text_block", "ordinal": len(locators) + 1,
+                "start": offset, "end": offset + len(content),
+            })
+        offset += len(line)
+    return locators
 
 
 async def execute_extraction(
@@ -61,7 +92,22 @@ async def execute_extraction(
                 raise ExtractionError("storage_unavailable") from exc
             if body is None or hashlib.sha256(body).hexdigest() != source_hash:
                 raise ExtractionError("source_hash_mismatch")
-            if source_name and source_name.lower().endswith(".docx"):
+            if source_name and source_name.lower().endswith(".pdf"):
+                extracted, locators, textless_pages, truncated = await _run_parser(
+                    extract_pdf, body
+                )
+                metadata = {
+                    "source_name": source_name,
+                    "storage_path": storage_path,
+                    "media_type": "application/pdf",
+                    "parser": "pypdf",
+                    "parser_version": version("pypdf"),
+                    "truncated": truncated,
+                    "offset_unit": "unicode_codepoints",
+                    "locators": locators,
+                    "textless_pages": textless_pages,
+                }
+            elif source_name and source_name.lower().endswith(".docx"):
                 extracted, locators, truncated = await _run_parser(extract_docx, body)
                 metadata = {
                     "source_name": source_name,
@@ -107,6 +153,8 @@ async def execute_extraction(
                 "parser_version": version("trafilatura"),
                 "parser_options": {"include_comments": False},
                 "truncated": truncated,
+                "offset_unit": "unicode_codepoints",
+                "locators": _text_locators(extracted),
             }
         fetched_at = datetime.now(UTC)
         async with async_session_maker() as db:

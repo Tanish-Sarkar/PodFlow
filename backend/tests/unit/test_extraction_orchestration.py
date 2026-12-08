@@ -21,6 +21,15 @@ def test_bounded_text_rejects_a_single_oversized_line(monkeypatch):
         orchestration._bounded_text("long line")
 
 
+def test_web_locators_point_into_persisted_text_and_remain_bounded():
+    text = "Heading\nFirst paragraph\n" + "Other\n" * 300
+    locators = orchestration._text_locators(text)
+    assert text[locators[0]["start"]:locators[0]["end"]] == "Heading"
+    assert text[locators[1]["start"]:locators[1]["end"]] == "First paragraph"
+    assert len(locators) == 256
+    assert locators[-1]["end"] == len(text)
+
+
 def test_parser_slot_remains_occupied_until_thread_finishes(monkeypatch):
     async def check():
         started = asyncio.Event()
@@ -44,6 +53,14 @@ def test_parser_slot_remains_occupied_until_thread_finishes(monkeypatch):
         assert not orchestration._parser_slots.locked()
 
     asyncio.run(check())
+
+
+def test_unexpected_parser_exception_has_safe_failure_code():
+    def broken(_body):
+        raise ValueError("untrusted content")
+
+    with pytest.raises(ExtractionError, match="parser_failed"):
+        asyncio.run(orchestration._run_parser(broken, b"body"))
 
 
 def test_markdown_source_is_preserved_with_line_provenance(monkeypatch):

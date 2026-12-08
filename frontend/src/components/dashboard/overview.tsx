@@ -324,11 +324,14 @@ function ResourceList({
               <p className="truncate text-[14px] font-medium text-ink">{resourceDisplayTitle(resource)}</p>
               {resource.submitted_url && <p className="truncate text-[12px] text-muted">{resource.submitted_url}</p>}
             </div>
-            {(resource.kind === "url" || /\.(md|markdown|docx)$/i.test(resource.title ?? "")) && accessToken && (
+            {(resource.kind === "url" || /\.(md|markdown|docx|pdf)$/i.test(resource.title ?? "")) && accessToken && (
               <ResourceExtraction accessToken={accessToken} resourceId={resource.id} />
             )}
-            {resource.kind === "upload" && !/\.(md|markdown|docx)$/i.test(resource.title ?? "") && (
-              <p className="w-full text-xs text-muted">File extraction is not available yet.</p>
+            {resource.kind === "upload" && !/\.(md|markdown|docx|pdf)$/i.test(resource.title ?? "") && (
+              <p className="w-full text-xs text-muted">
+                {/\.doc$/i.test(resource.title ?? "") ? "Extraction is unavailable for DOC files." :
+                  "File extraction is not available yet."}
+              </p>
             )}
             <div className="flex flex-wrap items-center gap-2">
               <time className="text-[11px] text-muted" dateTime={resource.created_at}>{new Date(resource.created_at).toLocaleDateString()}</time>
