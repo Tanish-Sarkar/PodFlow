@@ -9,6 +9,11 @@ bucket_objects AS (
     FROM storage.objects
     WHERE bucket_id = 'resource-files'
 ),
+pending_operations AS (
+    SELECT kind, storage_path
+    FROM public.storage_operations
+    WHERE status = 'pending'
+),
 findings AS (
     SELECT 'missing_path' AS category, r.id::text AS identifier
     FROM resource_paths r
@@ -32,6 +37,15 @@ findings AS (
     SELECT 'unreferenced_object_metadata', o.name
     FROM bucket_objects o
     WHERE NOT EXISTS (SELECT 1 FROM resource_paths r WHERE r.path = o.name)
+      AND NOT EXISTS (SELECT 1 FROM pending_operations p WHERE p.storage_path = o.name)
+    UNION ALL
+    SELECT 'pending_upload', p.storage_path
+    FROM pending_operations p
+    WHERE p.kind = 'upload'
+    UNION ALL
+    SELECT 'pending_delete', p.storage_path
+    FROM pending_operations p
+    WHERE p.kind = 'delete'
 )
 SELECT category, count(*) AS count
 FROM findings
