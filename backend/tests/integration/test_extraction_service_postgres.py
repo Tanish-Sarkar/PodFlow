@@ -42,6 +42,9 @@ def test_concurrent_attempts_and_version_reuse():
         try:
             async with engine.begin() as connection:
                 await connection.execute(
+                    text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": owner}
+                )
+                await connection.execute(
                     text("INSERT INTO public.resources(id,owner_id,kind,submitted_url) "
                          "VALUES (:id,:owner,'url','https://example.com/')"),
                     {"id": resource_id, "owner": owner},
@@ -94,6 +97,9 @@ def test_concurrent_attempts_and_version_reuse():
                 await connection.execute(
                     text("DELETE FROM public.resources WHERE id=:id"), {"id": resource_id}
                 )
+                await connection.execute(
+                    text("DELETE FROM auth.users WHERE id=:id"), {"id": owner}
+                )
             await engine.dispose()
 
     if sys.platform == "win32":
@@ -133,6 +139,9 @@ def test_upload_extraction_persists_text(monkeypatch, source_type):
         try:
             async with engine.begin() as connection:
                 await connection.execute(
+                    text("INSERT INTO auth.users(id) VALUES (:id)"), {"id": owner}
+                )
+                await connection.execute(
                     text("INSERT INTO public.resources(id,owner_id,kind,title,metadata) "
                          "VALUES (:id,:owner,'upload',:filename,"
                          "jsonb_build_object('storage_path',CAST(:path AS text),"
@@ -171,6 +180,9 @@ def test_upload_extraction_persists_text(monkeypatch, source_type):
             async with engine.begin() as connection:
                 await connection.execute(
                     text("DELETE FROM public.resources WHERE id=:id"), {"id": resource_id}
+                )
+                await connection.execute(
+                    text("DELETE FROM auth.users WHERE id=:id"), {"id": owner}
                 )
             await engine.dispose()
 
