@@ -83,7 +83,7 @@ test.describe("keyboard and assistive technology", () => {
     await section.scrollIntoViewIfNeeded();
     await expect(section.getByRole("heading", { level: 2 })).toContainText("Knowledge Artifact");
     await expect(section).toContainText("Source reference");
-    await expect(section).toContainText("not available yet");
+    await expect(section).toContainText("source linking behavior are still being developed");
   });
 
   test("memory clips are described as a planned concept", async ({ page }) => {
@@ -172,7 +172,7 @@ test.describe("server-rendered content", () => {
     await expect(firstCard).toBeVisible();
     expect(await firstCard.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
 
-    await expect(page.locator("#workflow")).toContainText("not available in the current prototype");
+    await expect(page.locator("#workflow")).toContainText("None of these steps are available in the current prototype");
     await expect(page.locator("#later")).toContainText("None of these capabilities are available today");
   });
 });
