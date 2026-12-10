@@ -12,7 +12,8 @@ from podflow.storage.reconcile import retry_abandoned_uploads, retry_pending_del
 
 
 async def run(
-    database_url: str, authorization: str, apply: bool, limit: int, include_uploads: bool
+    database_url: str, authorization: str, apply: bool, limit: int, include_uploads: bool,
+    confirm_storage_project: bool,
 ) -> None:
     if database_url.startswith("postgresql://"):
         database_url = database_url.replace("postgresql://", "postgresql+psycopg://", 1)
@@ -20,7 +21,10 @@ async def run(
     sessions = async_sessionmaker(engine)
     try:
         async with sessions.begin() as db:
-            result = await retry_pending_deletions(db, authorization, apply=apply, limit=limit)
+            result = await retry_pending_deletions(
+                db, authorization, apply=apply, limit=limit,
+                confirm_storage_project=confirm_storage_project,
+            )
             if include_uploads:
                 result["uploads"] = await retry_abandoned_uploads(
                     db, authorization, apply=apply, limit=limit
@@ -35,6 +39,10 @@ def main() -> None:
     parser.add_argument("--apply", action="store_true", help="retry eligible Storage deletions")
     parser.add_argument("--limit", type=int, default=20, help="maximum pending records to inspect")
     parser.add_argument(
+        "--confirm-storage-project", action="store_true",
+        help="confirm the recovery database and configured Storage endpoint are the same project",
+    )
+    parser.add_argument(
         "--include-abandoned-uploads", action="store_true",
         help="also inspect or retry cleanup of expired upload intents",
     )
@@ -47,7 +55,7 @@ def main() -> None:
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     asyncio.run(run(
         database_url, f"Bearer {token}" if token else "", args.apply, args.limit,
-        args.include_abandoned_uploads,
+        args.include_abandoned_uploads, args.confirm_storage_project,
     ))
 
 

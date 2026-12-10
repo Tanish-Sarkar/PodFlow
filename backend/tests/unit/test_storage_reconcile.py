@@ -32,7 +32,7 @@ class Session:
     def __init__(self, results):
         self.results = iter(results)
 
-    async def execute(self, statement):
+    async def execute(self, statement, params=None):
         return Result(next(self.results))
 
     async def flush(self):
@@ -54,7 +54,8 @@ def test_dry_run_and_referenced_objects_never_delete(monkeypatch):
     item = operation()
     dry_run = Session([True, NOW, [item], None, None])
     result = asyncio.run(reconcile.retry_pending_deletions(dry_run, "", apply=False))
-    assert result == {"pending": 1, "eligible": 1, "removed": 0, "failed": 0}
+    assert result == {"pending": 1, "eligible": 1, "removed": 0,
+                      "confirmed_absent": 0, "failed": 0}
     referenced = Session([True, NOW, [item], uuid.uuid4(), None])
     result = asyncio.run(
         reconcile.retry_pending_deletions(referenced, "Bearer token", apply=True)
@@ -88,6 +89,23 @@ def test_eligible_delete_succeeds_or_remains_pending(monkeypatch):
 def test_rejects_database_role_without_global_visibility():
     with pytest.raises(PermissionError):
         asyncio.run(reconcile.retry_pending_deletions(Session([False]), ""))
+
+
+def test_empty_delete_requires_explicit_project_confirmation_and_missing_metadata(monkeypatch):
+    async def empty(*args):
+        raise reconcile.StorageRemovalUnconfirmed()
+
+    monkeypatch.setattr(reconcile, "storage_request", empty)
+    for confirmed, absent, expected in [(False, None, "pending"), (True, False, "pending"),
+                                        (True, True, "completed")]:
+        item = operation()
+        results = [True, NOW, [item], None, None]
+        if confirmed:
+            results.append(absent)
+        asyncio.run(reconcile.retry_pending_deletions(
+            Session(results), "Bearer token", apply=True, confirm_storage_project=confirmed,
+        ))
+        assert item.status == expected
 
 
 def test_abandoned_upload_cleanup_preserves_referenced_objects(monkeypatch):

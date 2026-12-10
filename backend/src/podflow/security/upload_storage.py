@@ -37,6 +37,13 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+class StorageRemovalUnconfirmed(HTTPException):
+    """The provider returned an empty deletion result."""
+
+    def __init__(self):
+        super().__init__(502, "File was not removed from storage")
+
+
 async def storage_request(method: str, path: str, authorization: str,
                           data: bytes | None = None, content_type: str = "") -> bytes | None:
     settings = get_settings()
@@ -73,7 +80,9 @@ async def storage_request(method: str, path: str, authorization: str,
                     return content
                 if method == "DELETE":
                     removed = json.load(response)
-                    if not isinstance(removed, list) or not removed:
+                    if removed == []:
+                        raise StorageRemovalUnconfirmed()
+                    if not isinstance(removed, list):
                         raise HTTPException(502, "File was not removed from storage")
         except (HTTPError, URLError, TimeoutError, OSError) as exc:
             raise HTTPException(502, "File storage request failed") from exc

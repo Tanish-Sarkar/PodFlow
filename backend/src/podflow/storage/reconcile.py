@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from podflow.persistence.db.models.knowledge import Resource
 from podflow.persistence.db.models.storage_operation import StorageOperation
-from podflow.security.upload_storage import storage_request
+from podflow.security.upload_storage import StorageRemovalUnconfirmed, storage_request
 
 UPLOAD_GRACE = timedelta(minutes=10)
 
@@ -26,7 +26,8 @@ async def _require_operator(db: AsyncSession, authorization: str, apply: bool, l
 
 
 async def retry_pending_deletions(
-    db: AsyncSession, authorization: str, *, apply: bool = False, limit: int = 100
+    db: AsyncSession, authorization: str, *, apply: bool = False, limit: int = 100,
+    confirm_storage_project: bool = False,
 ) -> dict[str, int]:
     """Inspect pending deletes and optionally retry safe candidates in the caller transaction.
 
@@ -42,7 +43,8 @@ async def retry_pending_deletions(
         .limit(limit)
         .with_for_update(skip_locked=True)
     )).scalars().all()
-    counts = {"pending": len(operations), "eligible": 0, "removed": 0, "failed": 0}
+    counts = {"pending": len(operations), "eligible": 0, "removed": 0,
+              "confirmed_absent": 0, "failed": 0}
     for operation in operations:
         reference = (await db.execute(select(Resource.id).where(
             Resource.kind == "upload",
@@ -66,6 +68,25 @@ async def retry_pending_deletions(
         operation.attempt_count += 1
         try:
             await storage_request("DELETE", operation.storage_path, authorization)
+        except StorageRemovalUnconfirmed:
+            # Only an operator who verified that this database belongs to the
+            # configured Storage project can use its metadata as evidence.
+            absent = False
+            if confirm_storage_project:
+                absent = (await db.execute(text("""
+                    SELECT EXISTS (SELECT 1 FROM storage.buckets WHERE id = 'resource-files')
+                       AND NOT EXISTS (
+                           SELECT 1 FROM storage.objects
+                           WHERE bucket_id = 'resource-files' AND name = :path
+                       )
+                """), {"path": operation.storage_path})).scalar_one()
+            if absent:
+                operation.status = "completed"
+                operation.last_error_code = None
+                counts["confirmed_absent"] += 1
+            else:
+                operation.last_error_code = "storage_request_failed"
+                counts["failed"] += 1
         except HTTPException:
             operation.last_error_code = "storage_request_failed"
             counts["failed"] += 1

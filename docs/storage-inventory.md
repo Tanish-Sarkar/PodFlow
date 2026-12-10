@@ -23,6 +23,15 @@ The command skips keys referenced by resources, pending uploads, recent upload l
 and deletion intents less than ten minutes old. A failed or ambiguous Storage response
 leaves the deletion pending for investigation or another retry.
 
+If a retry returns an empty deletion result after an earlier ambiguous response,
+an operator may add `--confirm-storage-project` after verifying that
+`PODFLOW_RECOVERY_DATABASE_URL` and the configured Supabase Storage URL refer
+to the same project. With `--apply`, the command then checks that the private
+bucket exists and the exact object has no Storage metadata before completing
+the deletion intent. A mismatched database can produce a false absence. Other
+Storage errors remain pending. The metadata check does not inspect underlying
+object bytes.
+
 Add `--include-abandoned-uploads` to inspect expired upload intents as well.
 With `--apply`, an unreferenced intent is eligible only after its lease and the
 ten-minute grace period have elapsed. The intent row is locked during the Storage
