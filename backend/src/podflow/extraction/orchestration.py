@@ -23,7 +23,8 @@ from podflow.security.html_fetch import FetchFailure, fetch_html
 from podflow.security.upload_storage import storage_request
 
 _parser_slots = asyncio.Semaphore(2)
-_parse_timeout = 2
+# Near-limit HTML took over four seconds on the Windows deployment target.
+_parse_timeout = 10
 
 
 async def _parse(body: bytes, url: str) -> str | None:
