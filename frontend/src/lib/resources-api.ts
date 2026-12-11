@@ -113,6 +113,68 @@ export class ResourceApiError extends Error {
   }
 }
 
+export interface ArtifactReference {
+  passage_id: string;
+  resource_id: string;
+  resource_version_id: string;
+  source_title: string;
+  source_url: string | null;
+  excerpt: string;
+  locators: Array<Record<string, string | number>>;
+}
+
+export interface ArtifactStatement {
+  text: string;
+  references: ArtifactReference[];
+}
+
+export interface KnowledgeArtifactContent {
+  schema_version: "1.0";
+  title: string;
+  summary: string;
+  evidence_assessment: "sufficient" | "insufficient";
+  sections: Array<{
+    heading: string;
+    content: string;
+    references: ArtifactReference[];
+  }>;
+  key_findings: ArtifactStatement[];
+  relationships: ArtifactStatement[];
+  open_questions: string[];
+  limitations: string[];
+  sources: Array<{
+    resource_id: string;
+    resource_version_id: string;
+    version_number: number;
+    title: string;
+    url: string | null;
+  }>;
+}
+
+export interface ArtifactVersion {
+  id: string;
+  artifact_id: string;
+  version_number: number;
+  originating_run_id: string | null;
+  content: KnowledgeArtifactContent;
+  created_at: string;
+}
+
+export interface KnowledgeArtifact {
+  id: string;
+  title: string;
+  lifecycle_status: string;
+  latest_version: ArtifactVersion | null;
+}
+
+export interface KnowledgeRun {
+  run_id: string;
+  status: "running" | "succeeded" | "failed";
+  failure_code: string | null;
+  artifact_id: string | null;
+  artifact_version_id: string | null;
+}
+
 type Fetcher = typeof fetch;
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
@@ -148,7 +210,29 @@ async function request<T>(
     if (response.status === 401 || response.status === 403) {
       throw new ResourceApiError("Your session is missing or expired. Sign in again to continue.", response.status);
     }
-    const message = response.status === 422
+    const detail = await response.clone().json().catch(() => null) as { detail?: unknown } | null;
+    const detailMessages: Record<string, string> = {
+      source_not_extracted: "Extract text for each selected resource before creating Knowledge.",
+      input_size_limit: "These sources exceed the input limit. Select fewer resources and retry.",
+      source_count_limit: "Select no more than 10 extracted resources.",
+      provider_not_configured: "Knowledge generation is not configured yet.",
+      provider_auth_failed: "Knowledge generation could not authenticate with its provider.",
+      provider_access_denied: "The configured model is unavailable for this provider account.",
+      provider_rate_limited: "The model is busy. Retry in a moment.",
+      provider_unavailable: "The model service is temporarily unavailable. Retry this request.",
+      provider_invalid_response: "The model returned an invalid response. Retry generation.",
+      invalid_model_output: "The model returned an invalid artifact. Retry generation.",
+      generation_timeout: "Generation took too long. Retry this request.",
+      generation_failed: "PodFlow could not finish this artifact. Retry generation.",
+      output_size_limit: "The generated artifact exceeded the save limit. Retry with fewer sources.",
+    };
+    const message = typeof detail?.detail === "string" && detailMessages[detail.detail]
+      ? detailMessages[detail.detail]
+      : response.status === 413
+        ? "Selected source text exceeds the generation size limit. Select fewer resources."
+        : response.status === 409
+          ? "This request conflicts with an earlier generation. Try again."
+          : response.status === 422
       ? "The request could not be accepted. Check the URL list and try again."
       : "PodFlow could not complete the request. Try again.";
     throw new ResourceApiError(message, response.status);
@@ -161,6 +245,70 @@ async function request<T>(
   } catch {
     throw new ResourceApiError("PodFlow returned an invalid response. Try again.", response.status);
   }
+}
+
+export function listArtifacts(accessToken: string, fetcher?: Fetcher): Promise<KnowledgeArtifact[]> {
+  return request<KnowledgeArtifact[]>("/artifacts?limit=100", accessToken, {}, fetcher);
+}
+
+export function createKnowledgeRun(
+  accessToken: string,
+  resourceIds: string[],
+  idempotencyKey: string,
+  fetcher?: Fetcher,
+): Promise<KnowledgeRun> {
+  return request<KnowledgeRun>("/knowledge/runs", accessToken, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
+    body: JSON.stringify({ resource_ids: resourceIds }),
+  }, fetcher);
+}
+
+export function getKnowledgeRun(
+  accessToken: string, runId: string, fetcher?: Fetcher,
+): Promise<KnowledgeRun> {
+  return request<KnowledgeRun>(`/knowledge/runs/${encodeURIComponent(runId)}`, accessToken, {}, fetcher);
+}
+
+export interface MarkdownArtifactExport {
+  filename: string;
+  content: string;
+}
+
+export async function exportArtifactMarkdown(
+  accessToken: string,
+  artifactId: string,
+  versionId: string,
+  fetcher: Fetcher = fetch,
+): Promise<MarkdownArtifactExport> {
+  const headers = authHeaders(accessToken);
+  let response: Response;
+  try {
+    response = await fetcher(
+      `${API_BASE_URL}/api/v1/artifacts/${encodeURIComponent(artifactId)}` +
+      `/versions/${encodeURIComponent(versionId)}/export/markdown`,
+      { cache: "no-store", headers },
+    );
+  } catch {
+    throw new ResourceApiError("Could not reach PodFlow. Check your connection and try again.", null);
+  }
+  if (!response.ok) {
+    throw new ResourceApiError(
+      response.status === 401 || response.status === 403
+        ? "Your session is missing or expired. Sign in again to continue."
+        : "Could not export this knowledge artifact. Try again.",
+      response.status,
+    );
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const filename = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  return {
+    filename: filename ? decodeURIComponent(filename) : "knowledge-artifact.md",
+    content: await response.text(),
+  };
 }
 
 export function splitResourceLines(text: string): Array<{ lineNumber: number; value: string }> {

@@ -1,0 +1,352 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  createKnowledgeRun,
+  exportArtifactMarkdown,
+  getKnowledgeRun,
+  listArtifacts,
+  type ArtifactReference,
+  type ArtifactStatement,
+  type KnowledgeArtifact,
+  type KnowledgeRun,
+} from "@/lib/resources-api";
+import { KnowledgeIcon } from "./icons";
+
+const GENERATION_FAILURES: Record<string, string> = {
+  invalid_model_output: "The model returned an invalid artifact. Retry generation.",
+  provider_not_configured: "Knowledge generation is not configured yet.",
+  provider_auth_failed: "Knowledge generation could not authenticate with its provider.",
+  provider_access_denied: "The configured model is unavailable for this provider account.",
+  provider_rate_limited: "The model is busy. Retry in a moment.",
+  provider_timeout: "The model did not respond in time. Retry this request.",
+  provider_unavailable: "The model service is temporarily unavailable. Retry this request.",
+  provider_invalid_request: "The model rejected this request. Retry or reduce the selection.",
+  provider_failed: "Knowledge generation failed at the model provider. Retry this request.",
+  provider_invalid_response: "The model returned an invalid response. Retry generation.",
+  generation_timeout: "Generation took too long. Retry this request.",
+  generation_failed: "PodFlow could not finish this artifact. Retry generation.",
+  output_size_limit: "The generated artifact exceeded the save limit. Retry with fewer sources.",
+  source_version_not_found: "A saved source version is no longer available. Refresh the page.",
+};
+
+function locatorLabel(locator: Record<string, string | number>): string {
+  switch (locator.kind) {
+    case "page": return `Page ${locator.page}`;
+    case "lines": return locator.start === locator.end
+      ? `Line ${locator.start}` : `Lines ${locator.start}–${locator.end}`;
+    case "paragraph": return `Paragraph ${locator.block}`;
+    case "table_cell": return `Table ${locator.block}, row ${locator.row}, cell ${locator.cell}`;
+    case "text_block": return `Text block ${locator.ordinal ?? ""}`.trim();
+    case "character_range": return `Characters ${locator.start}–${locator.end}`;
+    default: return "Location unavailable";
+  }
+}
+
+function ReferenceList({ references }: { references: ArtifactReference[] }) {
+  return (
+    <ul className="mt-2 space-y-2" aria-label="Source references">
+      {references.map((reference) => (
+        <li key={reference.passage_id} className="rounded-lg border border-line bg-paper p-3 text-[12px]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-semibold text-ink">{reference.source_title}</span>
+            {reference.source_url && (
+              <a href={reference.source_url} target="_blank" rel="noreferrer" className="text-primary underline">
+                Open original source
+              </a>
+            )}
+          </div>
+          <p className="mt-1 text-muted">
+            {reference.locators.map(locatorLabel).join(" · ")} · source version {reference.resource_version_id}
+          </p>
+          <blockquote className="mt-2 whitespace-pre-wrap border-l-2 border-primary/40 pl-3 text-body">
+            {reference.excerpt}
+          </blockquote>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Statement({ item }: { item: ArtifactStatement }) {
+  return (
+    <li className="text-[13px] leading-relaxed text-body">
+      <p>{item.text}</p>
+      <ReferenceList references={item.references} />
+    </li>
+  );
+}
+
+function ArtifactReadView({
+  artifact,
+  accessToken,
+}: {
+  artifact: KnowledgeArtifact;
+  accessToken: string;
+}) {
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const version = artifact.latest_version;
+  if (!version) return <p className="text-sm text-muted">This artifact has no saved version yet.</p>;
+  const content = version.content;
+  const versionId = version.id;
+
+  async function downloadMarkdown() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const file = await exportArtifactMarkdown(accessToken, artifact.id, versionId);
+      const objectUrl = URL.createObjectURL(new Blob([file.content], { type: "text/markdown;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = file.filename;
+      link.click();
+      URL.revokeObjectURL(objectUrl);
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : "Could not export this artifact.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <article className="rounded-xl border border-line bg-surface p-5 [box-shadow:var(--shadow-card)]" aria-labelledby={`artifact-view-${artifact.id}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">
+            Knowledge artifact · version {version.version_number}
+          </p>
+          <h3 id={`artifact-view-${artifact.id}`} className="mt-1 text-lg font-semibold text-ink">
+            {content.title}
+          </h3>
+          <p className="mt-2 text-sm leading-relaxed text-body">{content.summary}</p>
+          <p className="mt-2 text-xs text-muted">Evidence assessment: {content.evidence_assessment}</p>
+        </div>
+        <button type="button" onClick={() => void downloadMarkdown()} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-60">
+          {exporting ? "Preparing Markdown…" : "Export Markdown"}
+        </button>
+      </div>
+      {exportError && <p role="alert" className="mt-3 text-sm text-red-600">{exportError}</p>}
+
+      {content.key_findings.length > 0 && (
+        <section className="mt-5" aria-labelledby={`artifact-findings-${artifact.id}`}>
+          <h4 id={`artifact-findings-${artifact.id}`} className="text-sm font-semibold text-ink">Key findings</h4>
+          <ol className="mt-3 list-decimal space-y-4 pl-5">
+            {content.key_findings.map((item, index) => <Statement key={`finding-${index}`} item={item} />)}
+          </ol>
+        </section>
+      )}
+      {content.sections.map((section, index) => (
+        <section key={`${section.heading}-${index}`} className="mt-5 border-t border-line pt-4">
+          <h4 className="text-sm font-semibold text-ink">{section.heading}</h4>
+          <p className="mt-2 whitespace-pre-wrap text-[13px] leading-relaxed text-body">{section.content}</p>
+          <ReferenceList references={section.references} />
+        </section>
+      ))}
+      {content.relationships.length > 0 && (
+        <section className="mt-5 border-t border-line pt-4">
+          <h4 className="text-sm font-semibold text-ink">Relationships</h4>
+          <ul className="mt-3 space-y-4">{content.relationships.map((item, index) => <Statement key={`relationship-${index}`} item={item} />)}</ul>
+        </section>
+      )}
+      {content.open_questions.length > 0 && (
+        <section className="mt-5 border-t border-line pt-4">
+          <h4 className="text-sm font-semibold text-ink">Open questions</h4>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px] text-body">
+            {content.open_questions.map((item, index) => <li key={index}>{item}</li>)}
+          </ul>
+        </section>
+      )}
+      {content.limitations.length > 0 && (
+        <section className="mt-5 border-t border-line pt-4">
+          <h4 className="text-sm font-semibold text-ink">Limitations</h4>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px] text-body">
+            {content.limitations.map((item, index) => <li key={index}>{item}</li>)}
+          </ul>
+        </section>
+      )}
+    </article>
+  );
+}
+
+function idempotencyStorageKey(resourceIds: string[]): string {
+  return `podflow:knowledge:${[...resourceIds].sort().join(",")}`;
+}
+
+function idempotencyKey(resourceIds: string[]): string {
+  const storageKey = idempotencyStorageKey(resourceIds);
+  try {
+    const existing = localStorage.getItem(storageKey);
+    if (existing) return existing;
+    const created = crypto.randomUUID();
+    localStorage.setItem(storageKey, created);
+    return created;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+function clearIdempotencyKey(resourceIds: string[]) {
+  try { localStorage.removeItem(idempotencyStorageKey(resourceIds)); } catch { /* Storage is optional. */ }
+}
+
+export function KnowledgeArtifactSection({
+  accessToken,
+  selectedResourceIds,
+  onGenerationComplete,
+  onArtifactCountChange,
+}: {
+  accessToken: string | null;
+  selectedResourceIds: string[];
+  onGenerationComplete: () => void;
+  onArtifactCountChange: (count: number | null) => void;
+}) {
+  const [artifacts, setArtifacts] = useState<KnowledgeArtifact[]>([]);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [generationFailure, setGenerationFailure] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
+
+  const reloadArtifacts = useCallback(async () => {
+    if (!accessToken) return [];
+    setLoadState("loading");
+    setLoadError(null);
+    try {
+      const saved = await listArtifacts(accessToken);
+      setArtifacts(saved);
+      setLoadState("ready");
+      onArtifactCountChange(saved.length);
+      return saved;
+    } catch (error) {
+      setLoadState("error");
+      setLoadError(error instanceof Error ? error.message : "Could not load knowledge artifacts.");
+      onArtifactCountChange(null);
+      return [];
+    }
+  }, [accessToken, onArtifactCountChange]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    const token = accessToken;
+    let active = true;
+    async function loadSavedArtifacts() {
+      try {
+        const saved = await listArtifacts(token);
+        if (!active) return;
+        setArtifacts(saved);
+        setLoadState("ready");
+        onArtifactCountChange(saved.length);
+      } catch (error) {
+        if (!active) return;
+        setLoadState("error");
+        setLoadError(error instanceof Error ? error.message : "Could not load knowledge artifacts.");
+        onArtifactCountChange(null);
+      }
+    }
+    void loadSavedArtifacts();
+    return () => { active = false; };
+  }, [accessToken, onArtifactCountChange]);
+
+  async function waitForCompletion(run: KnowledgeRun): Promise<KnowledgeRun> {
+    let current = run;
+    for (let attempt = 0; attempt < 60 && current.status === "running"; attempt += 1) {
+      setProgress("Organizing the saved evidence and checking its references…");
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (!accessToken) break;
+      current = await getKnowledgeRun(accessToken, current.run_id);
+    }
+    return current;
+  }
+
+  async function createArtifact() {
+    if (!accessToken || selectedResourceIds.length === 0 || generating) return;
+    setGenerating(true);
+    setGenerationFailure(null);
+    setProgress("Preparing the selected source versions…");
+    const selectedIds = [...selectedResourceIds];
+    try {
+      let run = await createKnowledgeRun(accessToken, selectedIds, idempotencyKey(selectedIds));
+      if (run.status === "running") run = await waitForCompletion(run);
+      if (run.status === "failed") {
+        setGenerationFailure(GENERATION_FAILURES[run.failure_code ?? ""] ?? "Knowledge generation failed. Retry this request.");
+        return;
+      }
+      if (!run.artifact_id) {
+        setGenerationFailure("The run finished without returning a saved artifact. Retry this request.");
+        return;
+      }
+      clearIdempotencyKey(selectedIds);
+      onGenerationComplete();
+      setProgress(null);
+      const saved = await reloadArtifacts();
+      setActiveArtifactId(run.artifact_id);
+      if (!saved.some((artifact) => artifact.id === run.artifact_id)) {
+        setLoadError("The artifact was created, but the list did not refresh. Use Refresh to reopen it.");
+      }
+    } catch (error) {
+      setGenerationFailure(error instanceof Error ? error.message : "Could not create this artifact. Retry this request.");
+    } finally {
+      setGenerating(false);
+      setProgress(null);
+    }
+  }
+
+  const activeArtifact = artifacts.find((artifact) => artifact.id === activeArtifactId) ?? null;
+
+  return (
+    <section aria-labelledby="artifacts-heading">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 id="artifacts-heading" className="text-[15px] font-semibold text-ink">Knowledge artifacts</h2>
+          <p className="mt-1 text-xs text-muted">Select successfully extracted resources above, then create a cited knowledge artifact.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void createArtifact()}
+          disabled={!accessToken || selectedResourceIds.length === 0 || generating}
+          className="btn btn-primary text-sm disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <KnowledgeIcon className="size-4" />
+          {generating ? "Creating Knowledge…" : generationFailure ? "Retry generation" : `Create Knowledge (${selectedResourceIds.length})`}
+        </button>
+      </div>
+      {!accessToken && <p className="rounded-lg bg-paper p-4 text-sm text-muted">Sign in with an account to create and reopen saved artifacts.</p>}
+      {progress && <p role="status" className="mb-3 text-sm text-muted">{progress}</p>}
+      {generationFailure && <p role="alert" className="mb-3 text-sm text-red-600">{generationFailure}</p>}
+      {accessToken && loadState === "loading" && <p role="status" className="text-sm text-muted">Loading saved artifacts…</p>}
+      {loadState === "error" && <div className="mb-3 flex items-center justify-between gap-3 text-sm text-red-600">
+        <p role="alert">{loadError}</p>
+        <button type="button" onClick={() => void reloadArtifacts()} className="btn btn-secondary text-sm">Refresh</button>
+      </div>}
+      {loadState === "ready" && artifacts.length === 0 && accessToken && (
+        <p className="rounded-lg bg-paper p-4 text-sm text-muted">Your saved knowledge artifacts will appear here.</p>
+      )}
+      {loadState === "ready" && artifacts.length > 0 && (
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {artifacts.map((artifact) => (
+            <article key={artifact.id} className="flex flex-col rounded-xl border border-line bg-surface p-5 [box-shadow:var(--shadow-card)]">
+              <div className="mb-3 flex size-9 items-center justify-center rounded-lg bg-tint" aria-hidden="true">
+                <KnowledgeIcon className="size-5 text-primary" />
+              </div>
+              <h3 className="text-[15px] font-semibold text-ink">{artifact.latest_version?.content.title ?? artifact.title}</h3>
+              <p className="mt-2 flex-1 text-[13px] leading-relaxed text-body">{artifact.latest_version?.content.summary ?? "Saved knowledge artifact"}</p>
+              <p className="mt-3 text-xs text-muted">
+                {artifact.latest_version?.content.sources.length ?? 0} pinned source versions · v{artifact.latest_version?.version_number ?? "—"}
+              </p>
+              <button type="button" onClick={() => setActiveArtifactId(artifact.id)} className="btn btn-secondary mt-4 w-full text-sm">
+                Open knowledge artifact
+              </button>
+            </article>
+          ))}
+        </div>
+      )}
+      {activeArtifact && accessToken && (
+        <div className="mt-5">
+          <ArtifactReadView key={activeArtifact.id} artifact={activeArtifact} accessToken={accessToken} />
+        </div>
+      )}
+    </section>
+  );
+}

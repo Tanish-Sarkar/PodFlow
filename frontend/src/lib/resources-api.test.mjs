@@ -13,6 +13,10 @@ import {
   getExtraction,
   startExtraction,
   getExtractedVersion,
+  createKnowledgeRun,
+  getKnowledgeRun,
+  listArtifacts,
+  exportArtifactMarkdown,
 } from "./resources-api";
 
 const resource = {
@@ -33,6 +37,64 @@ function jsonResponse(value, status = 200) {
 }
 
 describe("resource API client", () => {
+  it("submits an idempotent knowledge run and can reopen its status", async () => {
+    const calls = [];
+    const fetcher = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return jsonResponse({
+        run_id: "run-1", status: "running", failure_code: null,
+        artifact_id: null, artifact_version_id: null,
+      }, 202);
+    };
+    const started = await createKnowledgeRun("token", ["resource-a", "resource-b"], "key-1", fetcher);
+    const current = await getKnowledgeRun("token", started.run_id, fetcher);
+
+    expect(calls[0].url).toEndWith("/knowledge/runs");
+    expect(calls[0].init.headers).toMatchObject({
+      Authorization: "Bearer token",
+      "Content-Type": "application/json",
+      "Idempotency-Key": "key-1",
+    });
+    expect(JSON.parse(calls[0].init.body)).toEqual({ resource_ids: ["resource-a", "resource-b"] });
+    expect(calls[1].url).toEndWith("/knowledge/runs/run-1");
+    expect(current.status).toBe("running");
+  });
+
+  it("loads saved artifacts without caching them", async () => {
+    let requestInit;
+    const artifacts = await listArtifacts("token", async (_url, init) => {
+      requestInit = init;
+      return jsonResponse([]);
+    });
+    expect(artifacts).toEqual([]);
+    expect(requestInit.cache).toBe("no-store");
+    expect(requestInit.headers.Authorization).toBe("Bearer token");
+  });
+
+  it("downloads Markdown for a pinned artifact version", async () => {
+    let requestUrl = "";
+    const file = await exportArtifactMarkdown("token", "artifact/1", "version 1", async (url, init) => {
+      requestUrl = String(url);
+      expect(init.headers.Authorization).toBe("Bearer token");
+      expect(init.cache).toBe("no-store");
+      return new Response("# Cited artifact", {
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": "attachment; filename=knowledge-artifact-v1.md; filename*=UTF-8''Cited%20artifact-v1.md",
+        },
+      });
+    });
+    expect(requestUrl).toContain("/artifacts/artifact%2F1/versions/version%201/export/markdown");
+    expect(file.filename).toBe("Cited artifact-v1.md");
+    expect(file.content).toBe("# Cited artifact");
+  });
+
+  it("maps artifact input size failures to actionable text", async () => {
+    await expect(createKnowledgeRun("token", ["resource"], "key", async () =>
+      jsonResponse({ detail: "input_size_limit" }, 413)))
+      .rejects.toThrow("Select fewer resources");
+  });
+
   it("sends the expected run for extraction retries and reads saved text", async () => {
     const calls = [];
     const fetcher = async (url, init) => {

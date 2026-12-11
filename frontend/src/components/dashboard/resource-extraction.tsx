@@ -20,9 +20,10 @@ const failureMessages: Record<string, string> = {
   timeout: "The source took too long to respond.",
 };
 
-export function ResourceExtraction({ accessToken, resourceId }: {
+export function ResourceExtraction({ accessToken, resourceId, onStatusChange }: {
   accessToken: string;
   resourceId: string;
+  onStatusChange?: (resourceId: string, status: ExtractionStatus) => void;
 }) {
   const [status, setStatus] = useState<ExtractionStatus | null>(null);
   const [version, setVersion] = useState<ExtractedVersion | null>(null);
@@ -37,6 +38,7 @@ export function ResourceExtraction({ accessToken, resourceId }: {
         const result = await getExtraction(accessToken, resourceId);
         if (!active) return;
         setStatus(result);
+        onStatusChange?.(resourceId, result);
         setError(null);
         if (result.status === "running" || result.status === "queued") {
           timer = setTimeout(poll, 2000);
@@ -47,16 +49,22 @@ export function ResourceExtraction({ accessToken, resourceId }: {
     }
     void poll();
     return () => { active = false; if (timer) clearTimeout(timer); };
-  }, [accessToken, resourceId, status?.status]);
+  }, [accessToken, onStatusChange, resourceId]);
 
   async function extract() {
     setPending(true);
     setError(null);
     try {
-      setStatus(await startExtraction(accessToken, resourceId, status?.run_id ?? null));
+      const result = await startExtraction(accessToken, resourceId, status?.run_id ?? null);
+      setStatus(result);
+      onStatusChange?.(resourceId, result);
     } catch {
       setError("Extraction could not be completed. Check the status and try again.");
-      try { setStatus(await getExtraction(accessToken, resourceId)); } catch { /* Keep the error. */ }
+      try {
+        const current = await getExtraction(accessToken, resourceId);
+        setStatus(current);
+        onStatusChange?.(resourceId, current);
+      } catch { /* Keep the error. */ }
     } finally {
       setPending(false);
     }

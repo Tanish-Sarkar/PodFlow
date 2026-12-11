@@ -2,13 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ResourceExtraction } from "@/components/dashboard/resource-extraction";
+import { KnowledgeArtifactSection } from "@/components/dashboard/knowledge-artifact";
 import { FaFilePdf, FaFileWord, FaMarkdown } from "react-icons/fa";
-import {
-  MOCK_ARTIFACTS,
-  MOCK_STATS,
-  MOCK_INTEGRATIONS,
-  type MockArtifact,
-} from "@/lib/dashboard-fixtures";
+import { MOCK_INTEGRATIONS } from "@/lib/dashboard-fixtures";
 import {
   listResources,
   deleteResource,
@@ -23,6 +19,7 @@ import {
   ResourceApiError,
   type Resource,
   type ResourceOutcome,
+  type ExtractionStatus,
 } from "@/lib/resources-api";
 import {
   PlusIcon,
@@ -30,9 +27,7 @@ import {
   CheckCircleIcon,
   ArticleIcon,
   DocumentIcon,
-  KnowledgeIcon,
   MailIcon,
-  SparklesIcon,
   AlertIcon,
 } from "./icons";
 import { cn } from "@/lib/utils";
@@ -43,11 +38,14 @@ import { cn } from "@/lib/utils";
 // ---------------------------------------------------------------------------
 // Stats bar
 // ---------------------------------------------------------------------------
-function StatsBar({ name, resourceCount }: { name: string; resourceCount: number | null }) {
+function StatsBar({ name, resourceCount, artifactCount }: {
+  name: string;
+  resourceCount: number | null;
+  artifactCount: number | null;
+}) {
   const stats = [
     { label: "Resources", value: resourceCount === null ? "—" : resourceCount },
-    { label: "Artifacts", value: MOCK_STATS.artifactCount },
-    { label: "Last active", value: MOCK_STATS.lastActive },
+    { label: "Artifacts", value: artifactCount === null ? "—" : artifactCount },
   ];
   return (
     <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
@@ -282,6 +280,10 @@ function ResourceList({
   refreshingId,
   refreshMessage,
   onRefreshTitle,
+  extractionStatuses,
+  selectedResourceIds,
+  onToggleSelection,
+  onExtractionStatusChange,
 }: {
   resources: Resource[];
   accessToken: string | null;
@@ -295,6 +297,10 @@ function ResourceList({
   refreshingId: string | null;
   refreshMessage: string | null;
   onRefreshTitle: (resourceId: string) => void;
+  extractionStatuses: Record<string, ExtractionStatus>;
+  selectedResourceIds: string[];
+  onToggleSelection: (resourceId: string) => void;
+  onExtractionStatusChange: (resourceId: string, status: ExtractionStatus) => void;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   return (
@@ -319,13 +325,28 @@ function ResourceList({
       {state === "ready" && resources.length > 0 && <ul role="list" className="divide-y divide-line">
         {resources.map((resource) => (
           <li key={resource.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5 transition-colors hover:bg-paper">
+            {extractionStatuses[resource.id]?.version_id && (
+              <label className="flex items-center gap-2 text-xs text-muted">
+                <input
+                  type="checkbox"
+                  checked={selectedResourceIds.includes(resource.id)}
+                  disabled={
+                    !selectedResourceIds.includes(resource.id) && selectedResourceIds.length >= 10
+                  }
+                  onChange={() => onToggleSelection(resource.id)}
+                  aria-label={`Include ${resourceDisplayTitle(resource)} in Knowledge`}
+                  className="size-4 accent-primary"
+                />
+                Select
+              </label>
+            )}
             <ResourceIcon resource={resource} />
             <div className="min-w-0 flex-1 basis-40">
               <p className="truncate text-[14px] font-medium text-ink">{resourceDisplayTitle(resource)}</p>
               {resource.submitted_url && <p className="truncate text-[12px] text-muted">{resource.submitted_url}</p>}
             </div>
             {(resource.kind === "url" || /\.(md|markdown|docx|pdf)$/i.test(resource.title ?? "")) && accessToken && (
-              <ResourceExtraction accessToken={accessToken} resourceId={resource.id} />
+              <ResourceExtraction accessToken={accessToken} resourceId={resource.id} onStatusChange={onExtractionStatusChange} />
             )}
             {resource.kind === "upload" && !/\.(md|markdown|docx|pdf)$/i.test(resource.title ?? "") && (
               <p className="w-full text-xs text-muted">
@@ -361,102 +382,6 @@ function ResourceList({
     </section>
   );
 }
-// Artifact cards
-// ---------------------------------------------------------------------------
-const TAG_STYLES: Record<string, string> = {
-  research: "bg-violet-100 text-violet-700",
-  process: "bg-sky-100 text-sky-700",
-  reference: "bg-teal-100 text-teal-700",
-  decision: "bg-amber-100 text-amber-700",
-};
-
-function ArtifactCard({ artifact }: { artifact: MockArtifact }) {
-  return (
-    <article
-      aria-labelledby={`artifact-${artifact.id}-title`}
-      className="flex flex-col rounded-xl border border-line bg-surface p-5 transition-shadow duration-150 hover:[box-shadow:var(--shadow-lift)] [box-shadow:var(--shadow-card)]"
-    >
-      <div className="mb-3 flex items-start justify-between gap-2">
-        <div
-          className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-tint"
-          aria-hidden="true"
-        >
-          <KnowledgeIcon className="size-5 text-primary" />
-        </div>
-        <time
-          dateTime={artifact.updatedAt}
-          className="text-[11px] text-muted"
-          title={`Last updated ${artifact.updatedAt}`}
-        >
-          {artifact.updatedAt}
-        </time>
-      </div>
-
-      <h3
-        id={`artifact-${artifact.id}-title`}
-        className="mb-1.5 text-[15px] font-semibold leading-snug text-ink"
-      >
-        {artifact.title}
-      </h3>
-      <p className="mb-4 flex-1 text-[13px] leading-relaxed text-body">
-        {artifact.summary}
-      </p>
-
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5">
-          {artifact.tags.map((tag) => (
-            <span
-              key={tag}
-              className={cn(
-                "rounded-full px-2 py-0.5 text-[11px] font-medium capitalize",
-                TAG_STYLES[tag] ?? "bg-line text-muted",
-              )}
-            >
-              {tag}
-            </span>
-          ))}
-        </div>
-        <span className="shrink-0 text-[12px] text-muted">
-          {artifact.sourceCount} source{artifact.sourceCount !== 1 ? "s" : ""}
-        </span>
-      </div>
-
-      <div className="mt-4 border-t border-line pt-3">
-        <button
-          type="button"
-          disabled
-          aria-disabled="true"
-          title="Viewing artifacts will be available once the backend is connected"
-          className="btn btn-secondary w-full cursor-not-allowed text-[13px] opacity-60"
-        >
-          <SparklesIcon className="size-4" />
-          View artifact — preview coming soon
-        </button>
-      </div>
-    </article>
-  );
-}
-
-function ArtifactsSection() {
-  return (
-    <section aria-labelledby="artifacts-heading">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 id="artifacts-heading" className="text-[15px] font-semibold text-ink">
-          Knowledge artifacts
-        </h2>
-        <span className="rounded-full bg-tint px-2.5 py-0.5 text-[11px] font-semibold text-primary">
-          Sample — not your data
-        </span>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {MOCK_ARTIFACTS.map((a) => (
-          <ArtifactCard key={a.id} artifact={a} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Integrations section
 // ---------------------------------------------------------------------------
@@ -529,6 +454,9 @@ export function DashboardOverview({
   accessToken?: string | null;
 }) {
   const [resources, setResources] = useState<Resource[]>([]);
+  const [extractionStatuses, setExtractionStatuses] = useState<Record<string, ExtractionStatus>>({});
+  const [selectedResourceIds, setSelectedResourceIds] = useState<string[]>([]);
+  const [artifactCount, setArtifactCount] = useState<number | null>(null);
   const [loadState, setLoadState] = useState<ResourceLoadState>(accessToken ? "loading" : "auth_required");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -541,6 +469,20 @@ export function DashboardOverview({
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState<string | null>(null);
+
+  const handleExtractionStatusChange = useCallback((resourceId: string, status: ExtractionStatus) => {
+    setExtractionStatuses((current) => ({ ...current, [resourceId]: status }));
+  }, []);
+
+  const toggleResourceSelection = useCallback((resourceId: string) => {
+    setSelectedResourceIds((current) => current.includes(resourceId)
+      ? current.filter((item) => item !== resourceId)
+      : [...current, resourceId]);
+  }, []);
+
+  const handleArtifactCountChange = useCallback((count: number | null) => {
+    setArtifactCount(count);
+  }, []);
 
   const loadSavedResources = useCallback(async () => {
     if (!accessToken) {
@@ -636,6 +578,12 @@ export function DashboardOverview({
       await deleteResource(accessToken, resourceId);
       setResources((current) => current.filter((resource) => resource.id !== resourceId));
       setOutcomes((current) => current.filter((outcome) => outcome.resource?.id !== resourceId));
+      setSelectedResourceIds((current) => current.filter((id) => id !== resourceId));
+      setExtractionStatuses((current) => {
+        const next = { ...current };
+        delete next[resourceId];
+        return next;
+      });
     } catch (error) {
       setRemoveError(error instanceof Error ? error.message : "Could not remove the resource. Try again.");
       if (error instanceof ResourceApiError && (error.status === 401 || error.status === 403)) {
@@ -676,7 +624,11 @@ export function DashboardOverview({
         </div>
       )}
       {/* Page header */}
-      <StatsBar name={displayName} resourceCount={visibleLoadState === "ready" ? resources.length : null} />
+      <StatsBar
+        name={displayName}
+        resourceCount={visibleLoadState === "ready" ? resources.length : null}
+        artifactCount={artifactCount}
+      />
 
       {/* Resource entry */}
       <ResourceEntryPanel
@@ -692,10 +644,32 @@ export function DashboardOverview({
       />
 
       {/* Resource list */}
-      <ResourceList resources={resources} accessToken={accessToken} state={visibleLoadState} error={loadError} onRetry={() => void loadSavedResources()} removingId={removingId} removeError={removeError} onRemove={(id) => void handleRemove(id)} registrationPending={isSubmitting} refreshingId={refreshingId} refreshMessage={refreshMessage} onRefreshTitle={(id) => void handleRefreshTitle(id)} />
+      <ResourceList
+        resources={resources}
+        accessToken={accessToken}
+        state={visibleLoadState}
+        error={loadError}
+        onRetry={() => void loadSavedResources()}
+        removingId={removingId}
+        removeError={removeError}
+        onRemove={(id) => void handleRemove(id)}
+        registrationPending={isSubmitting}
+        refreshingId={refreshingId}
+        refreshMessage={refreshMessage}
+        onRefreshTitle={(id) => void handleRefreshTitle(id)}
+        extractionStatuses={extractionStatuses}
+        selectedResourceIds={selectedResourceIds}
+        onToggleSelection={toggleResourceSelection}
+        onExtractionStatusChange={handleExtractionStatusChange}
+      />
 
       {/* Knowledge artifacts */}
-      <ArtifactsSection />
+      <KnowledgeArtifactSection
+        accessToken={accessToken}
+        selectedResourceIds={selectedResourceIds}
+        onGenerationComplete={() => setSelectedResourceIds([])}
+        onArtifactCountChange={handleArtifactCountChange}
+      />
 
       {/* Integrations */}
       <IntegrationsSection />
