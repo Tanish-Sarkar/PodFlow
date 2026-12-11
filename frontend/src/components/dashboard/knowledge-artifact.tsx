@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   createKnowledgeRun,
   createDocumentShare,
+  listDocumentShares,
   revokeDocumentShare,
   downloadArtifactFile,
   exportArtifactMarkdown,
@@ -14,6 +15,7 @@ import {
   type KnowledgeArtifact,
   type KnowledgeRun,
   type DocumentShare,
+  type DocumentShareMetadata,
 } from "@/lib/resources-api";
 import { KnowledgeIcon } from "./icons";
 
@@ -91,6 +93,17 @@ function ArtifactReadView({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [share, setShare] = useState<DocumentShare | null>(null);
+  const [savedShares, setSavedShares] = useState<DocumentShareMetadata[]>([]);
+  const [shareLoadError, setShareLoadError] = useState<string | null>(null);
+  const savedVersionId = artifact.latest_version?.id;
+  useEffect(() => {
+    if (!savedVersionId) return;
+    let active = true;
+    listDocumentShares(accessToken, artifact.id, savedVersionId)
+      .then((items) => { if (active) setSavedShares(items); })
+      .catch(() => { if (active) setShareLoadError("Could not load existing share links."); });
+    return () => { active = false; };
+  }, [accessToken, artifact.id, savedVersionId]);
   const version = artifact.latest_version;
   if (!version) return <p className="text-sm text-muted">This artifact has no saved version yet.</p>;
   const content = version.content;
@@ -125,15 +138,22 @@ function ArtifactReadView({
   async function createShare() {
     setExporting(true);
     setExportError(null);
-    try { setShare(await createDocumentShare(accessToken, artifact.id, versionId)); }
+    try {
+      const created = await createDocumentShare(accessToken, artifact.id, versionId);
+      setShare(created);
+      setSavedShares((items) => [created, ...items]);
+    }
     catch (error) { setExportError(error instanceof Error ? error.message : "Sharing failed."); }
     finally { setExporting(false); }
   }
 
-  async function revokeShare() {
-    if (!share) return;
+  async function revokeShare(target: DocumentShareMetadata) {
     setExporting(true);
-    try { await revokeDocumentShare(accessToken, share); setShare(null); }
+    try {
+      await revokeDocumentShare(accessToken, target);
+      setSavedShares((items) => items.filter((item) => item.share_id !== target.share_id));
+      setShare((current) => current?.share_id === target.share_id ? null : current);
+    }
     catch (error) { setExportError(error instanceof Error ? error.message : "Could not revoke link."); }
     finally { setExporting(false); }
   }
@@ -158,7 +178,9 @@ function ArtifactReadView({
         <button type="button" onClick={() => void downloadFile("pdf")} disabled={exporting} className="btn btn-secondary text-sm">Export PDF</button>
         <button type="button" onClick={() => void createShare()} disabled={exporting} className="btn btn-secondary text-sm">Share for 24 hours</button></div>
       </div>
-      {share && <div className="mt-4 space-y-2 text-sm"><p>Anyone with this link can view this version until {new Date(share.expires_at).toLocaleString()}.</p><input aria-label="Share link" readOnly value={`${window.location.origin}/shared#${share.token}`} className="w-full rounded border border-line p-2" /><button type="button" onClick={() => void revokeShare()} disabled={exporting} className="btn btn-secondary">Revoke link</button></div>}
+      {share && <div className="mt-4 space-y-2 text-sm"><p>Anyone with this link can view this version until {new Date(share.expires_at).toLocaleString()}.</p><input aria-label="Share link" readOnly value={`${window.location.origin}/shared#${share.token}`} className="w-full rounded border border-line p-2" /></div>}
+      {shareLoadError && <p role="alert" className="mt-2 text-sm text-red-600">{shareLoadError}</p>}
+      {savedShares.length > 0 && <div className="mt-4 space-y-2 text-sm"><p>Active share links</p>{savedShares.map((item) => <div key={item.share_id} className="flex flex-wrap items-center gap-2"><span>Expires {new Date(item.expires_at).toLocaleString()}</span><button type="button" onClick={() => void revokeShare(item)} disabled={exporting} className="btn btn-secondary">Revoke link</button></div>)}<p className="text-muted">Links are shown only when created. Create another link if you need a new one.</p></div>}
       {exportError && <p role="alert" className="mt-3 text-sm text-red-600">{exportError}</p>}
 
       {content.key_findings.length > 0 && (

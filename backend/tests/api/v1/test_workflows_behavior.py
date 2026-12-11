@@ -75,6 +75,26 @@ class FakeSession:
         return None
 
 
+def test_document_share_list_scopes_owner_and_hides_tokens():
+    owner = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+    share_id, presentation_id = uuid.uuid4(), uuid.uuid4()
+    expires = datetime(2027, 1, 1, tzinfo=UTC)
+    db = FakeSession([FakeResult(rows=[
+        (SimpleNamespace(id=share_id, expires_at=expires), SimpleNamespace(id=presentation_id))
+    ])])
+    response = Response()
+    result = run_sync(workflows.list_document_shares(
+        uuid.uuid4(), uuid.uuid4(), response, owner, db
+    ))
+    query = str(db.statements[0])
+    assert "knowledge_artifacts.owner_id" in query
+    assert "presentations.owner_id" in query
+    assert "presentation_shares.revoked_at IS NULL" in query
+    assert result == [{"presentation_id": presentation_id, "share_id": share_id,
+                       "expires_at": expires}]
+    assert response.headers["cache-control"] == "private, no-store"
+
+
 def test_upload_duplicate_does_not_write_to_storage(monkeypatch):
     user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
 

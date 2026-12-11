@@ -764,6 +764,31 @@ async def create_document_share(
             "token": generated.bearer_token, "expires_at": expires_at}
 
 
+@private_router.get("/artifacts/{artifact_id}/versions/{version_id}/document-shares")
+async def list_document_shares(
+    artifact_id: uuid.UUID,
+    version_id: uuid.UUID,
+    response: Response,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(PresentationShare, Presentation)
+        .join(Presentation, Presentation.id == PresentationShare.presentation_id)
+        .join(ArtifactVersion, ArtifactVersion.id == Presentation.artifact_version_id)
+        .join(KnowledgeArtifact, KnowledgeArtifact.id == ArtifactVersion.artifact_id)
+        .where(KnowledgeArtifact.id == artifact_id, ArtifactVersion.id == version_id,
+               KnowledgeArtifact.owner_id == user.auth_user_id,
+               Presentation.owner_id == user.auth_user_id,
+               PresentationShare.revoked_at.is_(None),
+               PresentationShare.expires_at > func.now())
+        .order_by(PresentationShare.created_at.desc())
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return [{"presentation_id": presentation.id, "share_id": share.id,
+             "expires_at": share.expires_at} for share, presentation in result.all()]
+
+
 @private_router.post(
     "/presentations/{presentation_id}/shares",
     response_model=PresentationShareIssued,

@@ -304,11 +304,17 @@ export interface DocumentShare {
   expires_at: string;
 }
 
+export type DocumentShareMetadata = Omit<DocumentShare, "token">;
+
+export function listDocumentShares(accessToken: string, artifactId: string, versionId: string): Promise<DocumentShareMetadata[]> {
+  return request(`/artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(versionId)}/document-shares`, accessToken);
+}
+
 export function createDocumentShare(accessToken: string, artifactId: string, versionId: string): Promise<DocumentShare> {
   return request(`/artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(versionId)}/document-share`, accessToken, { method: "POST" });
 }
 
-export function revokeDocumentShare(accessToken: string, share: DocumentShare): Promise<void> {
+export function revokeDocumentShare(accessToken: string, share: DocumentShareMetadata): Promise<void> {
   return request(`/presentations/${encodeURIComponent(share.presentation_id)}/shares/${encodeURIComponent(share.share_id)}`, accessToken, { method: "DELETE" });
 }
 
