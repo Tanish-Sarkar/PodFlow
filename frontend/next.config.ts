@@ -86,8 +86,15 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     // The development server needs eval/websocket sources for HMR, so the policy is production-only.
-    if (!isProduction) return [];
-    return [{ source: "/(.*)", headers: securityHeaders }];
+    const privateShareHeaders = [
+      { key: "Cache-Control", value: "private, no-store, no-cache, max-age=0, must-revalidate" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+      { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+    ];
+    return [
+      ...(isProduction ? [{ source: "/(.*)", headers: securityHeaders }] : []),
+      { source: "/shared", headers: privateShareHeaders },
+    ];
   },
 };
 

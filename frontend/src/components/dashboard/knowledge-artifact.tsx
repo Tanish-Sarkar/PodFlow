@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   createKnowledgeRun,
+  createDocumentShare,
+  revokeDocumentShare,
+  downloadArtifactFile,
   exportArtifactMarkdown,
   getKnowledgeRun,
   listArtifacts,
@@ -10,6 +13,7 @@ import {
   type ArtifactStatement,
   type KnowledgeArtifact,
   type KnowledgeRun,
+  type DocumentShare,
 } from "@/lib/resources-api";
 import { KnowledgeIcon } from "./icons";
 
@@ -86,6 +90,7 @@ function ArtifactReadView({
 }) {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [share, setShare] = useState<DocumentShare | null>(null);
   const version = artifact.latest_version;
   if (!version) return <p className="text-sm text-muted">This artifact has no saved version yet.</p>;
   const content = version.content;
@@ -109,6 +114,30 @@ function ArtifactReadView({
     }
   }
 
+  async function downloadFile(format: "docx" | "pdf") {
+    setExporting(true);
+    setExportError(null);
+    try { await downloadArtifactFile(accessToken, artifact.id, versionId, format); }
+    catch (error) { setExportError(error instanceof Error ? error.message : "Export failed."); }
+    finally { setExporting(false); }
+  }
+
+  async function createShare() {
+    setExporting(true);
+    setExportError(null);
+    try { setShare(await createDocumentShare(accessToken, artifact.id, versionId)); }
+    catch (error) { setExportError(error instanceof Error ? error.message : "Sharing failed."); }
+    finally { setExporting(false); }
+  }
+
+  async function revokeShare() {
+    if (!share) return;
+    setExporting(true);
+    try { await revokeDocumentShare(accessToken, share); setShare(null); }
+    catch (error) { setExportError(error instanceof Error ? error.message : "Could not revoke link."); }
+    finally { setExporting(false); }
+  }
+
   return (
     <article className="rounded-xl border border-line bg-surface p-5 [box-shadow:var(--shadow-card)]" aria-labelledby={`artifact-view-${artifact.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
@@ -122,10 +151,14 @@ function ArtifactReadView({
           <p className="mt-2 text-sm leading-relaxed text-body">{content.summary}</p>
           <p className="mt-2 text-xs text-muted">Evidence assessment: {content.evidence_assessment}</p>
         </div>
-        <button type="button" onClick={() => void downloadMarkdown()} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-60">
+        <div className="flex flex-wrap gap-2"><button type="button" onClick={() => void downloadMarkdown()} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-60">
           {exporting ? "Preparing Markdown…" : "Export Markdown"}
         </button>
+        <button type="button" onClick={() => void downloadFile("docx")} disabled={exporting} className="btn btn-secondary text-sm">Export Word</button>
+        <button type="button" onClick={() => void downloadFile("pdf")} disabled={exporting} className="btn btn-secondary text-sm">Export PDF</button>
+        <button type="button" onClick={() => void createShare()} disabled={exporting} className="btn btn-secondary text-sm">Share for 24 hours</button></div>
       </div>
+      {share && <div className="mt-4 space-y-2 text-sm"><p>Anyone with this link can view this version until {new Date(share.expires_at).toLocaleString()}.</p><input aria-label="Share link" readOnly value={`${window.location.origin}/shared#${share.token}`} className="w-full rounded border border-line p-2" /><button type="button" onClick={() => void revokeShare()} disabled={exporting} className="btn btn-secondary">Revoke link</button></div>}
       {exportError && <p role="alert" className="mt-3 text-sm text-red-600">{exportError}</p>}
 
       {content.key_findings.length > 0 && (

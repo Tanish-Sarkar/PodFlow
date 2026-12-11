@@ -6,12 +6,14 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from podflow.api.dependencies.auth import get_current_user, get_verified_subject
+from podflow.knowledge.document import build_document, document_snapshot
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
     ChatMessage,
@@ -46,6 +48,7 @@ from podflow.schemas.database import (
     ResourceCreate,
     ResourceRead,
 )
+from podflow.schemas.knowledge_artifact import KnowledgeArtifactContent
 from podflow.security.presentation_shares import generate_share_token
 from podflow.security.resource_probe import ProbeFailure, check_url_available
 from podflow.security.title_search import search_indexed_title
@@ -720,6 +723,45 @@ async def create_presentation(
     db.add(presentation)
     await db.flush()
     return presentation
+
+
+@private_router.post(
+    "/artifacts/{artifact_id}/versions/{version_id}/document-share", status_code=201
+)
+async def create_document_share(
+    artifact_id: uuid.UUID,
+    version_id: uuid.UUID,
+    response: Response,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(ArtifactVersion)
+        .join(KnowledgeArtifact, KnowledgeArtifact.id == ArtifactVersion.artifact_id)
+        .where(ArtifactVersion.id == version_id, ArtifactVersion.artifact_id == artifact_id,
+               KnowledgeArtifact.owner_id == user.auth_user_id)
+    )
+    version = _not_found(result.scalar_one_or_none(), "Artifact version")
+    try:
+        content = KnowledgeArtifactContent.model_validate(version.content)
+    except ValidationError:
+        raise HTTPException(409, "Artifact version cannot be shared") from None
+    presentation = Presentation(
+        owner_id=user.auth_user_id,
+        artifact_version_id=version_id,
+        snapshot=document_snapshot(build_document(content, str(version_id))),
+    )
+    db.add(presentation)
+    await db.flush()
+    generated = generate_share_token()
+    expires_at = datetime.now(UTC) + timedelta(hours=24)
+    share = PresentationShare(presentation_id=presentation.id, token_hash=generated.token_hash,
+                              expires_at=expires_at)
+    db.add(share)
+    await db.flush()
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"presentation_id": presentation.id, "share_id": share.id,
+            "token": generated.bearer_token, "expires_at": expires_at}
 
 
 @private_router.post(

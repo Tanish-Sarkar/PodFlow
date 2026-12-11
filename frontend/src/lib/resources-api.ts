@@ -278,6 +278,40 @@ export interface MarkdownArtifactExport {
   content: string;
 }
 
+export async function downloadArtifactFile(
+  accessToken: string, artifactId: string, versionId: string, format: "docx" | "pdf",
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/v1/artifacts/${encodeURIComponent(artifactId)}` +
+      `/versions/${encodeURIComponent(versionId)}/export/${format}`, {
+      cache: "no-store", headers: authHeaders(accessToken),
+    });
+  } catch { throw new ResourceApiError("Could not reach PodFlow.", null); }
+  if (!response.ok) throw new ResourceApiError("Could not export this document. Try again.", response.status);
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = `knowledge-artifact.${format}`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+export interface DocumentShare {
+  presentation_id: string;
+  share_id: string;
+  token: string;
+  expires_at: string;
+}
+
+export function createDocumentShare(accessToken: string, artifactId: string, versionId: string): Promise<DocumentShare> {
+  return request(`/artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(versionId)}/document-share`, accessToken, { method: "POST" });
+}
+
+export function revokeDocumentShare(accessToken: string, share: DocumentShare): Promise<void> {
+  return request(`/presentations/${encodeURIComponent(share.presentation_id)}/shares/${encodeURIComponent(share.share_id)}`, accessToken, { method: "DELETE" });
+}
+
 export async function exportArtifactMarkdown(
   accessToken: string,
   artifactId: string,
