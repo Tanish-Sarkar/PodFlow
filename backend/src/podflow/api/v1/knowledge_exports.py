@@ -48,7 +48,7 @@ async def export_artifact_pdf(
         version_number = version.version_number
     try:
         word_bytes = render_docx(build_document(content, str(version_id)))
-        pdf_bytes = await convert_docx_to_pdf(word_bytes, get_settings().libreoffice_path)
+        pdf_bytes = await convert_docx_to_pdf(word_bytes, get_settings().gotenberg_url)
     except PdfConversionError as exc:
         raise HTTPException(503, exc.code, headers={"Cache-Control": "private, no-store"}) from None
     filename = quote(f"{content.title[:80]}-v{version_number}.pdf", safe="")
