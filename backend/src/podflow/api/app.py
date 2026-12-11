@@ -34,7 +34,8 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=[get_settings().app_url.rstrip("/")],
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+        expose_headers=["Content-Disposition"],
     )
 
     # Register API v1 routers

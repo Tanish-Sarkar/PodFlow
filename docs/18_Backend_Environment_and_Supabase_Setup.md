@@ -1,6 +1,6 @@
 # Backend Environment and Supabase Setup
 
-**Status:** Phase 1 setup guide. No database schema or API routes are implemented by this document.
+**Status:** Setup guide. The repository now includes owner-scoped extraction and knowledge artifact APIs; verify migration and deployment state separately before relying on them.
 
 ## What the current code needs
 
@@ -39,6 +39,9 @@ Building identity fully in PodFlow would mean owning OAuth callbacks, session/re
 | `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_JWT_SECRET` | Not used by the backend verifier or request database access. | Do not configure these as a shortcut for user authorization. The backend requires asymmetric Supabase JWT signing keys and verifies them through JWKS. |
 | Google OAuth Client ID/Secret | No current OAuth code uses the local settings. | If Supabase Auth is selected, configure Google's client credentials in Supabase Auth > Providers > Google. They are provider configuration, not database credentials; do not put the Google client secret in the frontend. |
 | `GEMINI_API_KEY` | Optional settings only; no model client is implemented. | Not needed; the product plan is open-weight-first. |
+| `GROQ_API_KEY` | Server-only key used by the knowledge artifact provider. | Set only in ignored `backend/.env` or the backend deployment secret store. Never expose it in frontend variables or logs. |
+| `KNOWLEDGE_MODEL_ID` | Optional; defaults to `openai/gpt-oss-20b`. | Set a Groq model ID supported by strict JSON Schema output. Model availability and account access are provider-dependent. |
+| `KNOWLEDGE_GENERATION_TIMEOUT_SECONDS` | Optional; defaults to 50 seconds; accepted range is 10–120 seconds. | Controls the bounded backend generation window. Requests execute inline, following the existing extraction endpoint pattern; deploy with an HTTP timeout that accommodates the configured value. |
 | `GOOGLE_API_KEY` | Present in the local environment file, but not declared in `Settings` or used by current backend code. | Not needed by PodFlow's current backend. Keep its value private; remove it only after confirming no separate local project needs it. |
 
 `backend/.env.example` contains local placeholders only. When a Supabase browser client is implemented, keep browser-safe values in `frontend/.env.local` with the `NEXT_PUBLIC_` prefix; keep database URIs and provider secrets server-side. A publishable key is public by design; a Supabase secret key is not. Supabase documents [API key types](https://supabase.com/docs/guides/getting-started/api-keys).
