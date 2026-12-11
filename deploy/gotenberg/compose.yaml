@@ -1,0 +1,15 @@
+services:
+  gotenberg:
+    image: gotenberg/gotenberg:9.13.0
+    restart: unless-stopped
+    init: true
+    mem_limit: 1g
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - podflow_converters
+
+networks:
+  podflow_converters:
+    internal: true

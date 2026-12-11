@@ -251,6 +251,10 @@ export function listArtifacts(accessToken: string, fetcher?: Fetcher): Promise<K
   return request<KnowledgeArtifact[]>("/artifacts?limit=100", accessToken, {}, fetcher);
 }
 
+export function getArtifactVersion(accessToken: string, artifactId: string, versionId: string): Promise<ArtifactVersion> {
+  return request(`/artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(versionId)}`, accessToken);
+}
+
 export function createKnowledgeRun(
   accessToken: string,
   resourceIds: string[],

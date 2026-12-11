@@ -83,7 +83,7 @@ function Statement({ item }: { item: ArtifactStatement }) {
   );
 }
 
-function ArtifactReadView({
+export function ArtifactReadView({
   artifact,
   accessToken,
 }: {
@@ -393,6 +393,7 @@ export function KnowledgeArtifactSection({
               <button type="button" onClick={() => setActiveArtifactId(artifact.id)} className="btn btn-secondary mt-4 w-full text-sm">
                 Open knowledge artifact
               </button>
+              {artifact.latest_version && <a href={`/dashboard/artifacts/${encodeURIComponent(artifact.id)}/versions/${encodeURIComponent(artifact.latest_version.id)}`} className="mt-3 text-center text-sm text-primary underline">Open full document</a>}
             </article>
           ))}
         </div>
