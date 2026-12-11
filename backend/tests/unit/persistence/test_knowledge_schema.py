@@ -90,6 +90,27 @@ def test_extraction_attempt_target_and_active_run_index():
     assert "'queued'" in predicate and "'running'" in predicate
 
 
+def test_knowledge_generation_schema_supports_idempotency_and_single_publication():
+    from podflow.persistence.db.models.knowledge import ProcessingRun
+
+    run_table = ProcessingRun.__table__
+    assert run_table.c.knowledge_request_key.type.length == 128
+    assert run_table.c.request_fingerprint.type.length == 64
+    request_index = next(
+        i for i in run_table.indexes if i.name == "uq_processing_runs_owner_knowledge_request"
+    )
+    assert request_index.unique
+    assert "knowledge_request_key IS NOT NULL" in str(
+        request_index.dialect_options["postgresql"]["where"]
+    )
+    run_artifact_index = next(
+        i
+        for i in ArtifactVersion.__table__.indexes
+        if i.name == "uq_artifact_versions_originating_run"
+    )
+    assert run_artifact_index.unique
+
+
 def test_storage_operation_persists_owner_scoped_recovery_intents():
     table = StorageOperation.__table__
     assert next(iter(table.c.owner_id.foreign_keys)).target_fullname == "auth.users.id"

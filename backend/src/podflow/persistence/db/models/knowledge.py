@@ -131,6 +131,22 @@ class ProcessingRun(Base, TimestampMixin):
                 "extraction_resource_id IS NOT NULL AND status IN ('queued', 'running')"
             ),
         ),
+        Index(
+            "uq_processing_runs_owner_knowledge_request",
+            "owner_id",
+            "knowledge_request_key",
+            unique=True,
+            postgresql_where=sql_text("knowledge_request_key IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "(knowledge_request_key IS NULL AND request_fingerprint IS NULL) OR "
+            "(knowledge_request_key IS NOT NULL AND request_fingerprint IS NOT NULL)",
+            name="ck_processing_runs_knowledge_request_pair",
+        ),
+        CheckConstraint(
+            "request_fingerprint IS NULL OR request_fingerprint ~ '^[0-9a-f]{64}$'",
+            name="ck_processing_runs_request_fingerprint",
+        ),
         Index("ix_processing_runs_extraction_created", "extraction_resource_id", "created_at"),
     )
 
@@ -142,6 +158,8 @@ class ProcessingRun(Base, TimestampMixin):
     extraction_resource_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("resources.id", ondelete="CASCADE")
     )
+    knowledge_request_key: Mapped[str | None] = mapped_column(String(128))
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -191,6 +209,12 @@ class ArtifactVersion(Base):
         CheckConstraint("version_number > 0", name="ck_artifact_versions_number_positive"),
         ForeignKeyConstraint(["originating_run_id"], ["processing_runs.id"], ondelete="RESTRICT"),
         Index("ix_artifact_versions_artifact_created", "artifact_id", "created_at"),
+        Index(
+            "uq_artifact_versions_originating_run",
+            "originating_run_id",
+            unique=True,
+            postgresql_where=sql_text("originating_run_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
