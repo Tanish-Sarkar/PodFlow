@@ -3,6 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from podflow.api.access_logs import install_access_log_filters
 from podflow.api.v1.health import router as health_router
+from podflow.api.v1.knowledge_exports import router as knowledge_exports_router
+from podflow.api.v1.knowledge_runs import router as knowledge_router
 from podflow.api.v1.resource_extraction import router as extraction_router
 from podflow.api.v1.workflows import router as workflows_router
 from podflow.core.config import get_settings
@@ -39,6 +41,8 @@ def create_app() -> FastAPI:
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(workflows_router)
     app.include_router(extraction_router)
+    app.include_router(knowledge_router)
+    app.include_router(knowledge_exports_router)
 
     @app.middleware("http")
     async def prevent_share_caching(request, call_next):

@@ -55,7 +55,7 @@ def _locator_exists(locator: dict[str, Any], source: SourceSnapshot) -> bool:
     if isinstance(start, int) and isinstance(end, int):
         if not 0 <= start <= end <= len(source.extracted_text):
             return False
-        if start == end and kind not in {"table_cell"}:
+        if start == end and kind not in {"table_cell", "lines"}:
             return False
         if kind != "lines" and kind not in {"character_range"}:
             if isinstance(known, list) and locator not in known:

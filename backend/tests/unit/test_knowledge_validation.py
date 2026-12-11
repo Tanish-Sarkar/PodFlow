@@ -102,3 +102,25 @@ def test_insufficient_evidence_is_explicit_in_the_saved_artifact():
 
     assert result.evidence_assessment == "insufficient"
     assert result.limitations
+
+
+def test_markdown_line_locator_can_resolve_a_single_line_range():
+    text = "One exact evidence line."
+    resource_id, version_id = uuid.uuid4(), uuid.uuid4()
+    metadata = {"locators": [{"kind": "lines", "start": 1, "end": 1}]}
+    selected = SourceSnapshot(
+        resource_id=resource_id,
+        resource_version_id=version_id,
+        version_number=1,
+        title="Markdown note",
+        source_url=None,
+        extracted_text=text,
+        source_metadata=metadata,
+        passages=tuple(group_evidence_passages(str(version_id), text, metadata)),
+    )
+
+    result = validate_generated_artifact(output(selected.passages[0].id), [selected])
+
+    assert result.key_findings[0].references[0].locators == [
+        {"kind": "lines", "start": 1, "end": 1}
+    ]
