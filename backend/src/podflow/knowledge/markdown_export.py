@@ -1,5 +1,6 @@
 """Render one immutable knowledge artifact version as cited Markdown."""
 
+from podflow.knowledge.document import build_document
 from podflow.schemas.knowledge_artifact import (
     ArtifactReference,
     KnowledgeArtifactContent,
@@ -30,13 +31,13 @@ def _locator_text(reference: ArtifactReference) -> str:
 
 def render_markdown(content: KnowledgeArtifactContent) -> str:
     """Export the structured artifact and exact references without re-generating content."""
-    references: dict[str, ArtifactReference] = {}
+    document = build_document(content)
+    references = {item.reference.passage_id: item for item in document.citations}
 
     def markers(items: list[ArtifactReference]) -> str:
         ids = []
         for item in items:
-            references.setdefault(item.passage_id, item)
-            ids.append(f"[{list(references).index(item.passage_id) + 1}]")
+            ids.append(f"[{references[item.passage_id].number}]")
         return " ".join(dict.fromkeys(ids))
 
     blocks = [
@@ -68,7 +69,8 @@ def render_markdown(content: KnowledgeArtifactContent) -> str:
         ))
     if references:
         source_blocks = []
-        for index, (_, reference) in enumerate(references.items(), start=1):
+        for citation in document.citations:
+            index, reference = citation.number, citation.reference
             source_link = (
                 f" — <{reference.source_url}>" if reference.source_url else ""
             )
