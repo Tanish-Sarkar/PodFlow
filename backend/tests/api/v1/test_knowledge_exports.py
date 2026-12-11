@@ -1,6 +1,8 @@
+import io
 import uuid
 from types import SimpleNamespace
 
+from docx import Document
 from fastapi.testclient import TestClient
 
 from podflow.api.app import create_app
@@ -103,3 +105,39 @@ def test_markdown_export_returns_not_found_for_unowned_version():
     )
 
     assert response.status_code == 404
+
+
+def test_word_export_reads_owner_version_and_contains_cited_evidence():
+    owner_id, artifact_id, version_id, source_id = (uuid.uuid4() for _ in range(4))
+    version = SimpleNamespace(version_number=1, content={
+        "schema_version": "1.0", "title": "Test artifact", "summary": "Summary",
+        "evidence_assessment": "sufficient", "sections": [],
+        "key_findings": [{"text": "Supported finding", "references": [{
+            "passage_id": "passage-1", "resource_id": str(uuid.uuid4()),
+            "resource_version_id": str(source_id), "source_title": "Source",
+            "source_url": "https://example.com", "excerpt": "Source evidence",
+            "locators": [{"kind": "page", "page": 2}],
+        }]}],
+        "relationships": [], "open_questions": [], "limitations": [], "sources": [],
+    })
+
+    class FakeDb:
+        async def execute(self, statement):
+            assert "knowledge_artifacts.owner_id" in str(statement)
+            return Result(version)
+
+    async def fake_db():
+        yield FakeDb()
+
+    app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(auth_user_id=owner_id)
+    app.dependency_overrides[get_db] = fake_db
+    response = TestClient(app).get(
+        f"/api/v1/artifacts/{artifact_id}/versions/{version_id}/export/docx"
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    text = "\n".join(p.text for p in Document(io.BytesIO(response.content)).paragraphs)
+    assert "Supported finding [1]" in text
+    assert "Source evidence" in text
+    assert str(source_id) in text
