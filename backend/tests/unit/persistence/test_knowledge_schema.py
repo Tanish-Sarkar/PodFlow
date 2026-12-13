@@ -10,7 +10,9 @@ from sqlalchemy.dialects import postgresql
 from podflow.persistence.db.models import (
     ArtifactVersion,
     Base,
+    ChatMessage,
     KnowledgeArtifact,
+    MessageCitation,
     PresentationShare,
     Resource,
     ResourceChunk,
@@ -75,6 +77,19 @@ def test_artifact_versions_are_versioned_and_store_structured_content():
     assert ArtifactVersion.__table__.c.content.type.__class__.__name__ == "JSONB"
     assert _constraint("artifact_versions", UniqueConstraint, "uq_artifact_versions_number")
     assert KnowledgeArtifact.__table__.c.owner_id.nullable is False
+
+
+def test_chat_turn_state_and_citations_preserve_pinned_provenance():
+    message_table = ChatMessage.__table__
+    assert message_table.c.request_id.nullable
+    assert message_table.c.request_fingerprint.type.length == 64
+    assert message_table.c.status.type.length == 16
+    assert any(index.name == "uq_chat_messages_request" for index in message_table.indexes)
+    assert any(index.name == "uq_chat_messages_parent" for index in message_table.indexes)
+    assert MessageCitation.__table__.c.locator.type.__class__.__name__ == "JSONB"
+    assert _constraint(
+        "message_citations", ForeignKeyConstraint, "fk_message_citations_artifact_scope"
+    )
 
 
 def test_extraction_attempt_target_and_active_run_index():

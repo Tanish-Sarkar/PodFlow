@@ -302,7 +302,36 @@ class ChatMessage(Base):
     __tablename__ = "chat_messages"
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant', 'system')", name="ck_chat_messages_role"),
+        CheckConstraint(
+            "(role = 'user' AND status IN ('pending', 'generating', 'answered', 'failed') "
+            "AND parent_message_id IS NULL) OR "
+            "(role IN ('assistant', 'system') AND status IS NULL)",
+            name="ck_chat_messages_turn_state",
+        ),
+        CheckConstraint(
+            "(request_id IS NULL AND request_fingerprint IS NULL) OR "
+            "(request_id IS NOT NULL AND request_fingerprint ~ '^[0-9a-f]{64}$')",
+            name="ck_chat_messages_request_pair",
+        ),
+        CheckConstraint("attempt >= 0", name="ck_chat_messages_attempt"),
+        CheckConstraint(
+            "parent_message_id IS NULL OR role = 'assistant'",
+            name="ck_chat_messages_parent_role",
+        ),
         Index("ix_chat_messages_conversation_created", "conversation_id", "created_at"),
+        Index(
+            "uq_chat_messages_request",
+            "conversation_id",
+            "request_id",
+            unique=True,
+            postgresql_where=sql_text("request_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_chat_messages_parent",
+            "parent_message_id",
+            unique=True,
+            postgresql_where=sql_text("parent_message_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -311,6 +340,15 @@ class ChatMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    request_id: Mapped[uuid.UUID | None] = mapped_column()
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str | None] = mapped_column(String(16))
+    failure_code: Mapped[str | None] = mapped_column(String(100))
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    generation_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    parent_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="CASCADE")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -345,6 +383,15 @@ class MessageCitation(Base):
             ondelete="CASCADE",
             name="fk_message_citations_chunk_version",
         ),
+        ForeignKeyConstraint(
+            ["message_id", "artifact_version_id"],
+            [
+                "message_artifact_versions.message_id",
+                "message_artifact_versions.artifact_version_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_message_citations_artifact_scope",
+        ),
         ForeignKeyConstraint(["resource_version_id"], ["resource_versions.id"], ondelete="CASCADE"),
         UniqueConstraint("message_id", "citation_order", name="uq_message_citations_order"),
     )
@@ -357,6 +404,13 @@ class MessageCitation(Base):
     resource_chunk_id: Mapped[uuid.UUID | None] = mapped_column()
     resource_version_id: Mapped[uuid.UUID | None] = mapped_column()
     quote: Mapped[str | None] = mapped_column(Text)
+    artifact_version_id: Mapped[uuid.UUID | None] = mapped_column()
+    artifact_title: Mapped[str | None] = mapped_column(Text)
+    source_title: Mapped[str | None] = mapped_column(Text)
+    evidence_id: Mapped[str | None] = mapped_column(String(300))
+    locator: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=sql_text("'{}'::jsonb")
+    )
 
 
 class Presentation(Base):
