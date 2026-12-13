@@ -16,6 +16,12 @@ import {
   createKnowledgeRun,
   getKnowledgeRun,
   listArtifacts,
+  listArtifactVersions,
+  createChatConversation,
+  getChatConversation,
+  replaceChatAttachments,
+  submitChatQuestion,
+  retryChatQuestion,
   exportArtifactMarkdown,
 } from "./resources-api";
 
@@ -69,6 +75,29 @@ describe("resource API client", () => {
     expect(artifacts).toEqual([]);
     expect(requestInit.cache).toBe("no-store");
     expect(requestInit.headers.Authorization).toBe("Bearer token");
+  });
+
+  it("pins conversation versions, sends one idempotent question, and retries the same turn", async () => {
+    const calls = [];
+    const response = { question: { id: "question-1", status: "answered" }, answer: { id: "answer-1" } };
+    const fetcher = async (url, init) => {
+      calls.push({ url: String(url), init });
+      return jsonResponse(String(url).includes("/versions") ? [] : response);
+    };
+    const versions = await listArtifactVersions("token", "artifact/a", fetcher);
+    const conversation = await createChatConversation("token", "Artifact chat", fetcher);
+    await replaceChatAttachments("token", "conversation-1", ["version-a", "version-b"], fetcher);
+    await submitChatQuestion("token", "conversation-1", "request-1", "Compare these findings", fetcher);
+    await retryChatQuestion("token", "conversation-1", "question-1", fetcher);
+    await getChatConversation("token", "conversation-1", fetcher);
+
+    expect(versions).toEqual([]);
+    expect(conversation).toEqual(response);
+    expect(calls[0].url).toContain("/artifacts/artifact%2Fa/versions");
+    expect(JSON.parse(calls[2].init.body)).toEqual({ artifact_version_ids: ["version-a", "version-b"] });
+    expect(JSON.parse(calls[3].init.body)).toEqual({ request_id: "request-1", content: "Compare these findings" });
+    expect(calls[4].url).toEndWith("/messages/question-1/retry");
+    expect(calls[5].url).toEndWith("/conversations/conversation-1");
   });
 
   it("downloads Markdown for a pinned artifact version", async () => {

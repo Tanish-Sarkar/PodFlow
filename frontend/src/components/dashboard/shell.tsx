@@ -34,7 +34,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Overview", Icon: OverviewIcon },
   { href: "/dashboard/knowledge", label: "Knowledge", Icon: KnowledgeIcon, preview: true },
-  { href: "/dashboard/chat", label: "Chat", Icon: ChatIcon, preview: true },
+  { href: "/dashboard/chat", label: "Chat", Icon: ChatIcon },
   { href: "/dashboard/presentations", label: "Presentations", Icon: PresentationIcon, preview: true },
   { href: "/dashboard/exports", label: "Exports", Icon: ExportIcon, preview: true },
   { href: "/dashboard/integrations", label: "Integrations", Icon: IntegrationsIcon, preview: true },

@@ -175,6 +175,41 @@ export interface KnowledgeRun {
   artifact_version_id: string | null;
 }
 
+export interface ChatCitation {
+  citation_order: number;
+  artifact_version_id: string | null;
+  artifact_title: string | null;
+  source_version_id: string | null;
+  source_title: string | null;
+  excerpt: string | null;
+  locator: Record<string, unknown>;
+  evidence_id: string | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  created_at: string;
+  status: "pending" | "generating" | "answered" | "failed" | null;
+  failure_code: string | null;
+  attempt: number;
+  artifact_version_ids: string[];
+  citations: ChatCitation[];
+}
+
+export interface ChatConversation {
+  id: string;
+  title: string | null;
+  artifact_version_ids: string[];
+  messages: ChatMessage[];
+}
+
+export interface ChatTurn {
+  question: ChatMessage;
+  answer: ChatMessage | null;
+}
+
 type Fetcher = typeof fetch;
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
@@ -212,6 +247,17 @@ async function request<T>(
     }
     const detail = await response.clone().json().catch(() => null) as { detail?: unknown } | null;
     const detailMessages: Record<string, string> = {
+      empty_artifact_scope: "Attach at least one saved knowledge artifact before asking a question.",
+      embedding_not_configured: "Chat retrieval is not configured yet.",
+      embedding_auth_failed: "Chat retrieval could not authenticate with its embedding provider.",
+      embedding_access_denied: "The embedding model is unavailable for this provider account.",
+      embedding_rate_limited: "Chat retrieval is busy. Retry in a moment.",
+      embedding_unavailable: "Chat retrieval is temporarily unavailable. Retry this question.",
+      embedding_timeout: "Retrieval took too long. Retry this question.",
+      invalid_model_citation: "The model returned a citation outside the supplied evidence. Retry.",
+      idempotency_conflict: "This request ID was already used for different question text.",
+      pinned_artifact_unavailable: "A pinned artifact version is unavailable. Update attachments and retry.",
+      artifact_evidence_limit_exceeded: "These artifacts contain too much evidence for one question. Detach an artifact and retry.",
       source_not_extracted: "Extract text for each selected resource before creating Knowledge.",
       input_size_limit: "These sources exceed the input limit. Select fewer resources and retry.",
       source_count_limit: "Select no more than 10 extracted resources.",
@@ -221,7 +267,7 @@ async function request<T>(
       provider_rate_limited: "The model is busy. Retry in a moment.",
       provider_unavailable: "The model service is temporarily unavailable. Retry this request.",
       provider_invalid_response: "The model returned an invalid response. Retry generation.",
-      invalid_model_output: "The model returned an invalid artifact. Retry generation.",
+      invalid_model_output: "The model returned an invalid answer or artifact. Retry.",
       generation_timeout: "Generation took too long. Retry this request.",
       generation_failed: "PodFlow could not finish this artifact. Retry generation.",
       output_size_limit: "The generated artifact exceeded the save limit. Retry with fewer sources.",
@@ -253,6 +299,79 @@ export function listArtifacts(accessToken: string, fetcher?: Fetcher): Promise<K
 
 export function getArtifactVersion(accessToken: string, artifactId: string, versionId: string): Promise<ArtifactVersion> {
   return request(`/artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(versionId)}`, accessToken);
+}
+
+export function listArtifactVersions(
+  accessToken: string,
+  artifactId: string,
+  fetcher?: Fetcher,
+): Promise<ArtifactVersion[]> {
+  return request(`/artifacts/${encodeURIComponent(artifactId)}/versions`, accessToken, {}, fetcher);
+}
+
+export function listChatConversations(accessToken: string): Promise<ChatConversation[]> {
+  return request("/conversations?limit=100", accessToken);
+}
+
+export function createChatConversation(
+  accessToken: string,
+  title?: string,
+  fetcher?: Fetcher,
+): Promise<ChatConversation> {
+  return request("/conversations", accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: title ?? null, artifact_version_ids: [] }),
+  }, fetcher);
+}
+
+export function getChatConversation(
+  accessToken: string,
+  conversationId: string,
+  fetcher?: Fetcher,
+): Promise<ChatConversation> {
+  return request(`/conversations/${encodeURIComponent(conversationId)}`, accessToken, {}, fetcher);
+}
+
+export function replaceChatAttachments(
+  accessToken: string,
+  conversationId: string,
+  artifactVersionIds: string[],
+  fetcher?: Fetcher,
+): Promise<ChatConversation> {
+  return request(`/conversations/${encodeURIComponent(conversationId)}/attachments`, accessToken, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ artifact_version_ids: artifactVersionIds }),
+  }, fetcher);
+}
+
+export function submitChatQuestion(
+  accessToken: string,
+  conversationId: string,
+  requestId: string,
+  content: string,
+  fetcher?: Fetcher,
+): Promise<ChatTurn> {
+  return request(`/conversations/${encodeURIComponent(conversationId)}/messages`, accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ request_id: requestId, content }),
+  }, fetcher);
+}
+
+export function retryChatQuestion(
+  accessToken: string,
+  conversationId: string,
+  messageId: string,
+  fetcher?: Fetcher,
+): Promise<ChatTurn> {
+  return request(
+    `/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/retry`,
+    accessToken,
+    { method: "POST" },
+    fetcher,
+  );
 }
 
 export function createKnowledgeRun(

@@ -8,7 +8,11 @@ import { DashboardShell } from "@/components/dashboard/shell";
 import { DashboardOverview } from "@/components/dashboard/overview";
 import type { Session } from "@supabase/supabase-js";
 
-export default function DashboardGuard() {
+export default function DashboardGuard({
+  children,
+}: {
+  children?: (session: Session | null, displayName: string) => React.ReactNode;
+}) {
   const router = useRouter();
   const [account, setAccount] = useState<Session | null>(null);
   const [preview, setPreview] = useState<DevPreviewSession | null>(null);
@@ -49,5 +53,8 @@ export default function DashboardGuard() {
   if (loading || (!account && !preview)) return <div className="flex min-h-screen items-center justify-center" role="status">Loading account…</div>;
   const email = account?.user.email ?? preview?.displayEmail ?? "";
   const identity = preview ?? { isDev: false as const, displayName: email.split("@")[0] || "User", displayEmail: email };
-  return <DashboardShell session={identity} onSignOut={signOut}><DashboardOverview displayName={identity.displayName} accessToken={account?.access_token} /></DashboardShell>;
+  const content = children
+    ? children(account, identity.displayName)
+    : <DashboardOverview displayName={identity.displayName} accessToken={account?.access_token} />;
+  return <DashboardShell session={identity} onSignOut={signOut}>{content}</DashboardShell>;
 }
