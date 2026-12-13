@@ -633,7 +633,9 @@ async def create_user_message(
     user: UserProfile = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ChatMessage:
-    conversation = await _owned_conversation(db, conversation_id, user.auth_user_id)
+    conversation = await _owned_conversation(
+        db, conversation_id, user.auth_user_id, lock_for_update=True
+    )
     attached = await db.execute(
         select(ConversationArtifact.artifact_version_id).where(
             ConversationArtifact.conversation_id == conversation.id
@@ -682,7 +684,9 @@ async def replace_conversation_attachments(
     user: UserProfile = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ConversationRead:
-    conversation = await _owned_conversation(db, conversation_id, user.auth_user_id)
+    conversation = await _owned_conversation(
+        db, conversation_id, user.auth_user_id, lock_for_update=True
+    )
     ids = set(body.artifact_version_ids)
     if len(ids) != len(body.artifact_version_ids):
         raise HTTPException(422, "Artifact version IDs must be unique")
@@ -897,13 +901,18 @@ async def _owned_version(
 
 
 async def _owned_conversation(
-    db: AsyncSession, conversation_id: uuid.UUID, owner_id: uuid.UUID
+    db: AsyncSession,
+    conversation_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    *,
+    lock_for_update: bool = False,
 ) -> Conversation:
-    result = await db.execute(
-        select(Conversation).where(
-            Conversation.id == conversation_id, Conversation.owner_id == owner_id
-        )
+    query = select(Conversation).where(
+        Conversation.id == conversation_id, Conversation.owner_id == owner_id
     )
+    if lock_for_update:
+        query = query.with_for_update()
+    result = await db.execute(query)
     return _not_found(result.scalar_one_or_none(), "Conversation")
 
 

@@ -13,6 +13,7 @@ from podflow.api.dependencies import auth
 from podflow.api.v1 import workflows
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
+    Conversation,
     KnowledgeArtifact,
     Resource,
 )
@@ -73,6 +74,19 @@ class FakeSession:
 
     async def flush(self):
         return None
+
+
+def test_owned_conversation_can_lock_scope_writers():
+    conversation_id, owner_id = uuid.uuid4(), uuid.uuid4()
+    conversation = Conversation(id=conversation_id, owner_id=owner_id)
+    db = FakeSession([FakeResult(scalar=conversation)])
+
+    result = run_sync(workflows._owned_conversation(
+        db, conversation_id, owner_id, lock_for_update=True
+    ))
+
+    assert result is conversation
+    assert "FOR UPDATE" in str(db.statements[0]).upper()
 
 
 def test_document_share_list_scopes_owner_and_hides_tokens():
