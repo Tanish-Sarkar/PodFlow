@@ -12,6 +12,7 @@ class EvidenceCitation:
     artifact_version_id: str
     artifact_title: str
     source_version_id: str
+    source_title: str
     excerpt: str
     locators: tuple[dict[str, Any], ...]
 
@@ -39,6 +40,7 @@ def project_artifact(
                 artifact_version_id=version_id,
                 artifact_title=document.title,
                 source_version_id=str(reference.resource_version_id),
+                source_title=reference.source_title,
                 excerpt=reference.excerpt,
                 locators=tuple(reference.locators),
             )

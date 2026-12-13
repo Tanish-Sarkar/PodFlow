@@ -37,5 +37,6 @@ def test_projection_carries_pinned_version_and_source_provenance():
     assert clip.text == "A process has its own address space."
     assert clip.citations[0].artifact_version_id == str(artifact_version_id)
     assert clip.citations[0].source_version_id == str(source_version_id)
+    assert clip.citations[0].source_title == "Process model"
     assert clip.citations[0].excerpt == "Each process has a private address space."
     assert clip.citations[0].locators == ({"kind": "page", "page": 4},)

@@ -43,6 +43,7 @@ class BoundCitation:
     artifact_version_id: str
     artifact_title: str
     source_version_id: str
+    source_title: str
     excerpt: str
     locators: tuple[dict, ...]
 
@@ -119,6 +120,7 @@ def _bind(output: GeneratedChatAnswer, clips: list[EvidenceClip]) -> ChatAnswer:
                 key = (
                     source.artifact_version_id,
                     source.source_version_id,
+                    source.source_title,
                     source.excerpt,
                     json.dumps(source.locators, sort_keys=True),
                 )
@@ -129,6 +131,7 @@ def _bind(output: GeneratedChatAnswer, clips: list[EvidenceClip]) -> ChatAnswer:
                         source.artifact_version_id,
                         source.artifact_title,
                         source.source_version_id,
+                        source.source_title,
                         source.excerpt,
                         source.locators,
                     )

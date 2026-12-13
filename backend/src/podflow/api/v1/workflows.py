@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from podflow.api.dependencies.auth import get_current_user, get_verified_subject
+from podflow.chat.turns import accept_question, process_chat_turn, retry_question
 from podflow.knowledge.document import build_document, document_snapshot
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
@@ -21,6 +22,7 @@ from podflow.persistence.db.models.knowledge import (
     ConversationArtifact,
     KnowledgeArtifact,
     MessageArtifactVersion,
+    MessageCitation,
     Presentation,
     PresentationShare,
     Resource,
@@ -32,8 +34,10 @@ from podflow.schemas.database import (
     ArtifactRead,
     ArtifactVersionCreate,
     ArtifactVersionRead,
+    ChatCitationRead,
     ChatMessageCreate,
     ChatMessageRead,
+    ChatTurnRead,
     ConversationAttachmentsUpdate,
     ConversationCreate,
     ConversationRead,
@@ -625,31 +629,34 @@ async def list_conversations(
 
 
 @private_router.post(
-    "/conversations/{conversation_id}/messages", response_model=ChatMessageRead, status_code=201
+    "/conversations/{conversation_id}/messages", response_model=ChatTurnRead
 )
 async def create_user_message(
     conversation_id: uuid.UUID,
     body: ChatMessageCreate,
     user: UserProfile = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> ChatMessage:
-    conversation = await _owned_conversation(
-        db, conversation_id, user.auth_user_id, lock_for_update=True
+) -> ChatTurnRead:
+    accepted = await accept_question(
+        user.auth_user_id, conversation_id, body.request_id, body.content
     )
-    attached = await db.execute(
-        select(ConversationArtifact.artifact_version_id).where(
-            ConversationArtifact.conversation_id == conversation.id
-        )
-    )
-    message = ChatMessage(conversation_id=conversation.id, role="user", content=body.content)
-    db.add(message)
-    await db.flush()
-    # Persist the user turn and its artifact scope. No assistant generation service exists yet.
-    db.add_all(
-        MessageArtifactVersion(message_id=message.id, artifact_version_id=version_id)
-        for version_id in attached.scalars()
-    )
-    return message
+    if accepted.status == "pending":
+        await process_chat_turn(user.auth_user_id, conversation_id, accepted.message_id)
+    return await _chat_turn_read(user.auth_user_id, conversation_id, accepted.message_id)
+
+
+@private_router.post(
+    "/conversations/{conversation_id}/messages/{message_id}/retry",
+    response_model=ChatTurnRead,
+)
+async def retry_chat_message(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    user: UserProfile = Depends(get_current_user),
+) -> ChatTurnRead:
+    accepted = await retry_question(user.auth_user_id, conversation_id, message_id)
+    if accepted.status == "pending":
+        await process_chat_turn(user.auth_user_id, conversation_id, accepted.message_id)
+    return await _chat_turn_read(user.auth_user_id, conversation_id, accepted.message_id)
 
 
 @private_router.get("/conversations/{conversation_id}", response_model=ConversationRead)
@@ -673,8 +680,76 @@ async def get_conversation(
         id=conversation.id,
         title=conversation.title,
         artifact_version_ids=list(attachment_result.scalars()),
-        messages=[ChatMessageRead.model_validate(message) for message in message_result.scalars()],
+        messages=[
+            await _chat_message_read(db, message) for message in message_result.scalars()
+        ],
     )
+
+
+async def _chat_message_read(db: AsyncSession, message: ChatMessage) -> ChatMessageRead:
+    scope = list(
+        (
+            await db.scalars(
+                select(MessageArtifactVersion.artifact_version_id).where(
+                    MessageArtifactVersion.message_id == message.id
+                )
+            )
+        ).all()
+    )
+    citations = list(
+        (
+            await db.scalars(
+                select(MessageCitation)
+                .where(MessageCitation.message_id == message.id)
+                .order_by(MessageCitation.citation_order)
+            )
+        ).all()
+    )
+    return ChatMessageRead(
+        id=message.id,
+        role=message.role,
+        content=message.content,
+        created_at=message.created_at,
+        status=message.status,
+        failure_code=message.failure_code,
+        attempt=message.attempt,
+        artifact_version_ids=scope,
+        citations=[
+            ChatCitationRead(
+                citation_order=item.citation_order,
+                artifact_version_id=item.artifact_version_id,
+                artifact_title=item.artifact_title,
+                source_version_id=item.resource_version_id,
+                source_title=item.source_title,
+                excerpt=item.quote,
+                locator=item.locator,
+                evidence_id=item.evidence_id,
+            )
+            for item in citations
+        ],
+    )
+
+
+async def _chat_turn_read(
+    owner_id: uuid.UUID, conversation_id: uuid.UUID, message_id: uuid.UUID
+) -> ChatTurnRead:
+    async with owner_transaction(owner_id) as db:
+        question = await db.scalar(
+            select(ChatMessage).where(
+                ChatMessage.id == message_id,
+                ChatMessage.conversation_id == conversation_id,
+                ChatMessage.role == "user",
+            )
+        )
+        if question is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found")
+        answer = await db.scalar(
+            select(ChatMessage).where(ChatMessage.parent_message_id == question.id)
+        )
+        return ChatTurnRead(
+            question=await _chat_message_read(db, question),
+            answer=await _chat_message_read(db, answer) if answer else None,
+        )
 
 
 @private_router.put("/conversations/{conversation_id}/attachments", response_model=ConversationRead)

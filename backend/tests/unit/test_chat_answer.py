@@ -19,6 +19,7 @@ def evidence() -> EvidenceClip:
             artifact_version_id="artifact-version",
             artifact_title="Process fundamentals",
             source_version_id="source-version",
+            source_title="Process model",
             excerpt="Each process has a private address space.",
             locators=({"kind": "page", "page": 4},),
         ),),

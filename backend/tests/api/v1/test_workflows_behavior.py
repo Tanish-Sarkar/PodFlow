@@ -55,6 +55,14 @@ class FakeResult:
         return self._rows
 
 
+class FakeScalarRows:
+    def __init__(self, result):
+        self.result = result
+
+    def all(self):
+        return self.result.scalars()
+
+
 class FakeSession:
     def __init__(self, results=()):
         self.results = list(results)
@@ -65,6 +73,10 @@ class FakeSession:
     async def execute(self, statement, *args, **kwargs):
         self.statements.append(statement)
         return self.results.pop(0) if self.results else FakeResult()
+
+    async def scalars(self, statement, *args, **kwargs):
+        self.statements.append(statement)
+        return FakeScalarRows(self.results.pop(0) if self.results else FakeResult())
 
     def add(self, value):
         self.added.append(value)
@@ -87,6 +99,103 @@ def test_owned_conversation_can_lock_scope_writers():
 
     assert result is conversation
     assert "FOR UPDATE" in str(db.statements[0]).upper()
+
+
+def test_chat_message_refresh_includes_pinned_scope_and_citation_snapshot():
+    from podflow.persistence.db.models.knowledge import ChatMessage, MessageCitation
+
+    message_id, artifact_version_id, source_version_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    message = ChatMessage(
+        id=message_id,
+        conversation_id=uuid.uuid4(),
+        role="assistant",
+        content="A cited answer. [1]",
+        created_at=datetime.now(UTC),
+        status=None,
+        attempt=0,
+    )
+    citation = MessageCitation(
+        message_id=message_id,
+        citation_order=1,
+        artifact_version_id=artifact_version_id,
+        artifact_title="Operating Systems v2",
+        evidence_id=f"{artifact_version_id}:3",
+        resource_version_id=source_version_id,
+        source_title="Process model",
+        quote="Each process has a private address space.",
+        locator={"items": [{"kind": "page", "page": 4}]},
+    )
+    db = FakeSession([
+        FakeResult(scalars=[artifact_version_id]),
+        FakeResult(scalars=[citation]),
+    ])
+
+    result = run_sync(workflows._chat_message_read(db, message))
+
+    assert result.artifact_version_ids == [artifact_version_id]
+    assert result.citations[0].artifact_version_id == artifact_version_id
+    assert result.citations[0].source_version_id == source_version_id
+    assert result.citations[0].excerpt == "Each process has a private address space."
+    assert result.citations[0].locator == {"items": [{"kind": "page", "page": 4}]}
+
+
+def test_chat_question_accepts_then_processes_once(monkeypatch):
+    from podflow.chat.turns import AcceptedTurn
+    from podflow.schemas.database import ChatMessageCreate, ChatMessageRead, ChatTurnRead
+
+    owner_id, conversation_id, message_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+    calls = []
+
+    async def accept(*args):
+        calls.append(("accept", args))
+        return AcceptedTurn(message_id, "pending", True)
+
+    async def process(*args):
+        calls.append(("process", args))
+
+    async def read(*args):
+        calls.append(("read", args))
+        item = ChatMessageRead(
+            id=message_id, role="user", content="Question", created_at=datetime.now(UTC),
+            status="answered",
+        )
+        return ChatTurnRead(question=item)
+
+    monkeypatch.setattr(workflows, "accept_question", accept)
+    monkeypatch.setattr(workflows, "process_chat_turn", process)
+    monkeypatch.setattr(workflows, "_chat_turn_read", read)
+
+    result = run_sync(workflows.create_user_message(
+        conversation_id,
+        ChatMessageCreate(request_id=uuid.uuid4(), content="Question"),
+        user,
+    ))
+
+    assert [call[0] for call in calls] == ["accept", "process", "read"]
+    assert result.question.status == "answered"
+
+
+def test_empty_scope_does_not_start_chat_generation(monkeypatch):
+    from podflow.chat.turns import ChatTurnError
+    from podflow.schemas.database import ChatMessageCreate
+
+    async def reject(*args):
+        raise ChatTurnError(409, "empty_artifact_scope")
+
+    async def should_not_process(*args):
+        pytest.fail("provider generation must not run for empty scope")
+
+    monkeypatch.setattr(workflows, "accept_question", reject)
+    monkeypatch.setattr(workflows, "process_chat_turn", should_not_process)
+    with pytest.raises(HTTPException) as error:
+        run_sync(workflows.create_user_message(
+            uuid.uuid4(),
+            ChatMessageCreate(request_id=uuid.uuid4(), content="Question"),
+            UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4()),
+        ))
+    assert error.value.status_code == 409
+    assert error.value.detail == "empty_artifact_scope"
 
 
 def test_document_share_list_scopes_owner_and_hides_tokens():
