@@ -35,7 +35,22 @@ class GroqProvider:
     async def generate(self, system_prompt: str, user_prompt: str) -> str:
         return await asyncio.to_thread(self._request, system_prompt, user_prompt)
 
-    def _request(self, system_prompt: str, user_prompt: str) -> str:
+    async def generate_chat(self, system_prompt: str, user_prompt: str, schema: dict) -> str:
+        return await asyncio.to_thread(
+            self._request,
+            system_prompt,
+            user_prompt,
+            "podflow_chat_answer_v1",
+            schema,
+        )
+
+    def _request(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema_name: str = "knowledge_artifact_v1",
+        schema: dict | None = None,
+    ) -> str:
         body = json.dumps(
             {
                 "model": self._model,
@@ -49,9 +64,9 @@ class GroqProvider:
                 "response_format": {
                     "type": "json_schema",
                     "json_schema": {
-                        "name": "knowledge_artifact_v1",
+                        "name": schema_name,
                         "strict": True,
-                        "schema": GeneratedKnowledge.model_json_schema(),
+                        "schema": schema or GeneratedKnowledge.model_json_schema(),
                     },
                 },
             },
