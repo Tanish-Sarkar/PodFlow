@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -10,9 +11,15 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from podflow.chat.answer import ChatAnswer, generate_chat_answer
+from podflow.chat.embedding_cache import get_or_create_clip_embeddings
 from podflow.chat.embeddings import EmbeddingFailure, GeminiEmbedder
 from podflow.chat.evidence import EvidenceClip, project_artifact
-from podflow.chat.retrieval import DEFAULT_TOP_K, MAX_CLIPS, rank_clips
+from podflow.chat.retrieval import (
+    DEFAULT_TOP_K,
+    MAX_CLIPS,
+    rank_clips,
+    rank_lexical_clips,
+)
 from podflow.core.config import get_settings
 from podflow.knowledge.provider import GroqProvider, ProviderFailure
 from podflow.persistence.db.models.knowledge import (
@@ -29,6 +36,7 @@ from podflow.schemas.knowledge_artifact import KnowledgeArtifactContent
 
 TURN_LEASE = timedelta(minutes=2)
 MAX_ANSWER_SECONDS = 75
+logger = logging.getLogger(__name__)
 
 
 class ChatTurnError(HTTPException):
@@ -268,7 +276,9 @@ async def _claim_turn(
         )
 
 
-async def _finish_success(turn: TurnInput, answer: ChatAnswer) -> None:
+async def _finish_success(
+    turn: TurnInput, answer: ChatAnswer, retrieval_mode: str
+) -> None:
     async with owner_transaction(turn.owner_id) as db:
         question = await db.scalar(
             select(ChatMessage)
@@ -282,6 +292,7 @@ async def _finish_success(turn: TurnInput, answer: ChatAnswer) -> None:
             role="assistant",
             content=answer.content,
             parent_message_id=turn.message_id,
+            retrieval_mode=retrieval_mode,
         )
         db.add(assistant)
         await db.flush()
@@ -343,27 +354,44 @@ async def process_chat_turn(
     code = "generation_failed"
     try:
         settings = get_settings()
-        if settings.gemini_api_key is None:
-            raise EmbeddingFailure("embedding_not_configured")
         if settings.groq_api_key is None:
             raise ProviderFailure("provider_not_configured")
         clips = _clips(turn)
+        retrieval_mode = "hybrid"
         if clips:
-            embedder = GeminiEmbedder(
-                settings.gemini_api_key,
-                model=settings.gemini_embedding_model_id,
-                dimensions=settings.gemini_embedding_dimensions,
-            )
-            doc_vectors, query_vector = await asyncio.wait_for(
-                asyncio.gather(
-                    embedder.embed_documents([clip.text for clip in clips]),
-                    embedder.embed_query(turn.content),
-                ),
-                timeout=MAX_ANSWER_SECONDS,
-            )
-            ranked = rank_clips(
-                turn.content, clips, query_vector, doc_vectors, top_k=DEFAULT_TOP_K
-            )
+            ranked = None
+            if settings.gemini_api_key is not None:
+                embedder = GeminiEmbedder(
+                    settings.gemini_api_key,
+                    model=settings.gemini_embedding_model_id,
+                    dimensions=settings.gemini_embedding_dimensions,
+                )
+                try:
+                    doc_vectors = await asyncio.wait_for(
+                        get_or_create_clip_embeddings(
+                            owner_id,
+                            clips,
+                            embedder,
+                            model=settings.gemini_embedding_model_id,
+                            dimensions=settings.gemini_embedding_dimensions,
+                        ),
+                        timeout=MAX_ANSWER_SECONDS,
+                    )
+                    query_vector = await asyncio.wait_for(
+                        embedder.embed_query(turn.content), timeout=MAX_ANSWER_SECONDS
+                    )
+                    ranked = rank_clips(
+                        turn.content, clips, query_vector, doc_vectors, top_k=DEFAULT_TOP_K
+                    )
+                except EmbeddingFailure as exc:
+                    logger.info(
+                        "Chat using keyword fallback after embedding failure (%s)", exc.code
+                    )
+                except TimeoutError:
+                    logger.info("Chat using keyword fallback after embedding timeout")
+            if ranked is None:
+                retrieval_mode = "keyword_fallback"
+                ranked = rank_lexical_clips(turn.content, clips, top_k=DEFAULT_TOP_K)
             evidence = [item.clip for item in ranked]
         else:
             evidence = []
@@ -376,7 +404,7 @@ async def process_chat_turn(
             generate_chat_answer(turn.content, evidence, provider, list(turn.history)),
             timeout=MAX_ANSWER_SECONDS,
         )
-        await _finish_success(turn, answer)
+        await _finish_success(turn, answer, retrieval_mode)
     except EmbeddingFailure as exc:
         code = exc.code
     except ProviderFailure as exc:

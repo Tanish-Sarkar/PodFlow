@@ -8,6 +8,7 @@ from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint, 
 from sqlalchemy.dialects import postgresql
 
 from podflow.persistence.db.models import (
+    ArtifactEvidenceEmbedding,
     ArtifactVersion,
     Base,
     ChatMessage,
@@ -73,6 +74,25 @@ def test_chunks_use_unfixed_pgvector_and_record_model_metadata():
     assert "CAST(%(embedding)s AS vector)" in str(statement.compile(dialect=postgresql.dialect()))
 
 
+def test_artifact_evidence_embeddings_are_versioned_and_record_model_dimensions():
+    table = ArtifactEvidenceEmbedding.__table__
+    assert table.c.embedding.type.get_col_spec() == "vector"
+    assert table.c.embedding_model.primary_key
+    assert table.c.dimensions.primary_key
+    assert table.c.text_hash.type.length == 64
+    assert next(iter(table.c.artifact_version_id.foreign_keys)).target_fullname == (
+        "artifact_versions.id"
+    )
+    statement = insert(ArtifactEvidenceEmbedding).values(
+        artifact_version_id=uuid.uuid4(), evidence_id="version:0",
+        embedding_model="gemini-embedding-001", dimensions=768,
+        text_hash="a" * 64, embedding=[0.2, 0.4],
+    )
+    assert "CAST(%(embedding)s AS vector)" in str(
+        statement.compile(dialect=postgresql.dialect())
+    )
+
+
 def test_artifact_versions_are_versioned_and_store_structured_content():
     assert ArtifactVersion.__table__.c.content.type.__class__.__name__ == "JSONB"
     assert _constraint("artifact_versions", UniqueConstraint, "uq_artifact_versions_number")
@@ -84,6 +104,7 @@ def test_chat_turn_state_and_citations_preserve_pinned_provenance():
     assert message_table.c.request_id.nullable
     assert message_table.c.request_fingerprint.type.length == 64
     assert message_table.c.status.type.length == 16
+    assert message_table.c.retrieval_mode.type.length == 24
     assert any(index.name == "uq_chat_messages_request" for index in message_table.indexes)
     assert any(index.name == "uq_chat_messages_parent" for index in message_table.indexes)
     assert MessageCitation.__table__.c.locator.type.__class__.__name__ == "JSONB"

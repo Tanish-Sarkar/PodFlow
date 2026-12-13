@@ -71,3 +71,28 @@ def rank_clips(
             fused[index] += 1 / (RRF_K + rank)
     indexes = sorted(range(len(clips)), key=lambda i: (-fused[i], i))[:top_k]
     return [RankedClip(clips[i], fused[i]) for i in indexes]
+
+
+def rank_lexical_clips(
+    query: str,
+    clips: list[EvidenceClip],
+    *,
+    top_k: int = DEFAULT_TOP_K,
+) -> list[RankedClip]:
+    """Return only clips with query-term overlap for degraded retrieval mode."""
+    if len(query) > MAX_QUERY_CHARS:
+        raise ValueError("query exceeds retrieval limit")
+    if len(clips) > MAX_CLIPS:
+        raise ValueError("invalid evidence set")
+    if not clips or top_k < 1:
+        return []
+    query_terms = _terms(query)
+    scored = [
+        (index, len(query_terms & _terms(clip.text)))
+        for index, clip in enumerate(clips)
+    ]
+    relevant = sorted(
+        ((index, score) for index, score in scored if score > 0),
+        key=lambda item: (-item[1], item[0]),
+    )[:top_k]
+    return [RankedClip(clips[index], float(score)) for index, score in relevant]

@@ -195,6 +195,7 @@ class ChatMessageRead(BaseModel):
     created_at: datetime
     status: Literal["pending", "generating", "answered", "failed"] | None = None
     failure_code: str | None = None
+    retrieval_mode: Literal["hybrid", "keyword_fallback"] | None = None
     attempt: int = 0
     artifact_version_ids: list[uuid.UUID] = Field(default_factory=list)
     citations: list[ChatCitationRead] = Field(default_factory=list)

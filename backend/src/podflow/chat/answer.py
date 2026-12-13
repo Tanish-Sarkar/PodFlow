@@ -157,7 +157,8 @@ async def generate_chat_answer(
     if not clips:
         return ChatAnswer(
             "insufficient",
-            "No artifact evidence is attached. Attach one or more saved artifact versions first.",
+            "The attached artifact versions do not contain citable passages relevant to "
+            "this question.",
             (),
         )
     try:

@@ -712,6 +712,7 @@ async def _chat_message_read(db: AsyncSession, message: ChatMessage) -> ChatMess
         created_at=message.created_at,
         status=message.status,
         failure_code=message.failure_code,
+        retrieval_mode=message.retrieval_mode,
         attempt=message.attempt,
         artifact_version_ids=scope,
         citations=[

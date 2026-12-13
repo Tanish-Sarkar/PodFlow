@@ -22,9 +22,10 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   let messages: Array<Record<string, unknown>> = [];
   let questionNumber = 0;
   let failOnce = true;
-  const responseForScope = (scope: string[], id: string) => ({
+  const responseForScope = (scope: string[], id: string, retrievalMode: "hybrid" | "keyword_fallback" = "hybrid") => ({
     id, role: "assistant", content: `Evidence from the attached memory clips. ${scope.map((_, index) => `[${index + 1}]`).join("")}`,
     created_at: "2026-01-01T00:00:00Z", status: null, failure_code: null, attempt: 0,
+    retrieval_mode: retrievalMode,
     artifact_version_ids: scope,
     citations: scope.map((versionId, index) => ({
       citation_order: index + 1,
@@ -79,9 +80,12 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
         id: `question-${questionNumber}`, role: "user", content: body.content,
         created_at: "2026-01-01T00:00:00Z", status: failOnce && questionNumber === 3 ? "failed" : "answered",
         failure_code: failOnce && questionNumber === 3 ? "provider_rate_limited" : null,
+        retrieval_mode: null,
         attempt: 1, artifact_version_ids: [...attached], citations: [],
       };
-      const answer = question.status === "answered" ? responseForScope([...attached], `answer-${questionNumber}`) : null;
+      const answer = question.status === "answered"
+        ? responseForScope([...attached], `answer-${questionNumber}`, questionNumber === 2 ? "keyword_fallback" : "hybrid")
+        : null;
       messages = [...messages, question, ...(answer ? [answer] : [])];
       await route.fulfill({ headers, json: { question, answer } });
     } else if (pathname.endsWith("/messages/question-3/retry") && request.method() === "POST") {
@@ -89,8 +93,9 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
       const question = messages.find((item) => item.id === "question-3")!;
       question.status = "answered";
       question.failure_code = null;
+      question.retrieval_mode = null;
       question.attempt = 2;
-      const answer = responseForScope([...attached], "answer-3");
+      const answer = responseForScope([...attached], "answer-3", "keyword_fallback");
       messages = messages.flatMap((item) => item.id === "question-3" ? [question, answer] : [item]);
       await route.fulfill({ headers, json: { question, answer } });
     } else {
@@ -127,7 +132,10 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   await page.getByLabel("Ask about attached artifacts").fill("What does C say?");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("Scope: Artifact C · v1").first()).toBeVisible();
+  await expect(page.getByText(/Keyword-only retrieval was used because semantic embeddings were unavailable/)).toBeVisible();
   await expect(page.getByText("Scope: Artifact A · v1, Artifact B · v1").first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Keyword-only retrieval was used because semantic embeddings were unavailable/)).toBeVisible();
   await page.getByLabel("Ask about attached artifacts").fill("Retry this request");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText(/Answer failed \(provider_rate_limited\)/)).toBeVisible();

@@ -361,6 +361,7 @@ function ChatMessageView({
       </p>
       {scopeLabels.length ? <p className="mt-2 text-xs text-muted">Scope: {scopeLabels.join(", ")}</p> : null}
       {message.status === "pending" || message.status === "generating" ? <p className="mt-2 text-xs text-muted" role="status">Generating answer…</p> : null}
+      {message.retrieval_mode === "keyword_fallback" ? <p className="mt-2 rounded-md bg-tint px-3 py-2 text-xs text-ink" role="status">Keyword-only retrieval was used because semantic embeddings were unavailable. Citations still point to saved artifact evidence.</p> : null}
       {message.status === "failed" ? <div className="mt-3 flex items-center gap-3">
         <p className="text-sm text-red-800">Answer failed ({message.failure_code ?? "unknown error"}).</p>
         <button className="rounded-md border border-line px-3 py-1.5 text-sm font-medium text-ink disabled:opacity-50" onClick={onRetry} type="button" disabled={retrying}>Retry</button>

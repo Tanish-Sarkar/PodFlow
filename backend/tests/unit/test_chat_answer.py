@@ -79,5 +79,5 @@ def test_source_text_is_marked_untrusted_and_never_processed_for_empty_scope():
     assert "Not enough." == result.content
 
     empty = asyncio.run(generate_chat_answer("Question", [], provider))
-    assert "No artifact evidence is attached" in empty.content
+    assert "do not contain citable passages" in empty.content
     assert empty.citations == ()

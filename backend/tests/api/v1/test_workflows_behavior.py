@@ -113,6 +113,7 @@ def test_chat_message_refresh_includes_pinned_scope_and_citation_snapshot():
         created_at=datetime.now(UTC),
         status=None,
         attempt=0,
+        retrieval_mode="keyword_fallback",
     )
     citation = MessageCitation(
         message_id=message_id,
@@ -133,6 +134,7 @@ def test_chat_message_refresh_includes_pinned_scope_and_citation_snapshot():
     result = run_sync(workflows._chat_message_read(db, message))
 
     assert result.artifact_version_ids == [artifact_version_id]
+    assert result.retrieval_mode == "keyword_fallback"
     assert result.citations[0].artifact_version_id == artifact_version_id
     assert result.citations[0].source_version_id == source_version_id
     assert result.citations[0].excerpt == "Each process has a private address space."

@@ -1,7 +1,7 @@
 import pytest
 
 from podflow.chat.evidence import EvidenceClip
-from podflow.chat.retrieval import MAX_QUERY_CHARS, rank_clips
+from podflow.chat.retrieval import MAX_QUERY_CHARS, rank_clips, rank_lexical_clips
 
 
 def clip(identifier: str, text: str) -> EvidenceClip:
@@ -28,3 +28,13 @@ def test_rank_rejects_oversized_query_and_invalid_embedding_count():
 
 def test_empty_scope_returns_no_evidence():
     assert rank_clips("question", [], [], []) == []
+
+
+def test_keyword_fallback_returns_only_clips_with_query_overlap():
+    clips = [clip("unrelated", "Solar systems orbit stars"),
+             clip("relevant", "A process scheduler selects the next process")]
+
+    result = rank_lexical_clips("How does the process scheduler work?", clips)
+
+    assert [item.clip.id for item in result] == ["relevant"]
+    assert rank_lexical_clips("ocean chemistry", clips) == []

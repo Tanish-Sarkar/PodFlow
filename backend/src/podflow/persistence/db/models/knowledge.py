@@ -229,6 +229,35 @@ class ArtifactVersion(Base):
     )
 
 
+class ArtifactEvidenceEmbedding(Base):
+    __tablename__ = "artifact_evidence_embeddings"
+    __table_args__ = (
+        CheckConstraint("evidence_id <> ''", name="ck_artifact_evidence_embeddings_id"),
+        CheckConstraint(
+            "text_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_artifact_evidence_embeddings_hash",
+        ),
+        CheckConstraint("embedding_model <> ''", name="ck_artifact_evidence_embeddings_model"),
+        CheckConstraint("dimensions > 0", name="ck_artifact_evidence_embeddings_dimensions"),
+        Index(
+            "ix_artifact_evidence_embeddings_version_model",
+            "artifact_version_id", "embedding_model", "dimensions",
+        ),
+    )
+
+    artifact_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("artifact_versions.id", ondelete="CASCADE"), primary_key=True
+    )
+    evidence_id: Mapped[str] = mapped_column(String(300), primary_key=True)
+    embedding_model: Mapped[str] = mapped_column(String(200), primary_key=True)
+    dimensions: Mapped[int] = mapped_column(Integer, primary_key=True)
+    text_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(Vector(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class ArtifactVersionSource(Base):
     __tablename__ = "artifact_version_sources"
     __table_args__ = (
@@ -315,6 +344,11 @@ class ChatMessage(Base):
         ),
         CheckConstraint("attempt >= 0", name="ck_chat_messages_attempt"),
         CheckConstraint(
+            "retrieval_mode IS NULL OR "
+            "(role = 'assistant' AND retrieval_mode IN ('hybrid', 'keyword_fallback'))",
+            name="ck_chat_messages_retrieval_mode",
+        ),
+        CheckConstraint(
             "parent_message_id IS NULL OR role = 'assistant'",
             name="ck_chat_messages_parent_role",
         ),
@@ -344,6 +378,7 @@ class ChatMessage(Base):
     request_fingerprint: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str | None] = mapped_column(String(16))
     failure_code: Mapped[str | None] = mapped_column(String(100))
+    retrieval_mode: Mapped[str | None] = mapped_column(String(24))
     attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     generation_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     parent_message_id: Mapped[uuid.UUID | None] = mapped_column(

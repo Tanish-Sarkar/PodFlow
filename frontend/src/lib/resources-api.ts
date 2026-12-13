@@ -193,6 +193,7 @@ export interface ChatMessage {
   created_at: string;
   status: "pending" | "generating" | "answered" | "failed" | null;
   failure_code: string | null;
+  retrieval_mode: "hybrid" | "keyword_fallback" | null;
   attempt: number;
   artifact_version_ids: string[];
   citations: ChatCitation[];
@@ -252,6 +253,9 @@ async function request<T>(
       embedding_auth_failed: "Chat retrieval could not authenticate with its embedding provider.",
       embedding_access_denied: "The embedding model is unavailable for this provider account.",
       embedding_rate_limited: "Chat retrieval is busy. Retry in a moment.",
+      embedding_daily_quota_exhausted: "The embedding provider's daily limit is reached. Try later or review its project limits.",
+      embedding_billing_required: "The embedding provider requires billing before this request can run.",
+      embedding_retry_later: "The embedding provider asked PodFlow to wait longer. Retry this question later.",
       embedding_unavailable: "Chat retrieval is temporarily unavailable. Retry this question.",
       embedding_timeout: "Retrieval took too long. Retry this question.",
       invalid_model_citation: "The model returned a citation outside the supplied evidence. Retry.",
