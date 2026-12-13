@@ -41,6 +41,10 @@ class Settings(BaseSettings):
 
     # AI
     gemini_api_key: SecretStr | None = None
+    gemini_embedding_model_id: str = Field(
+        default="gemini-embedding-001", min_length=1, max_length=100
+    )
+    gemini_embedding_dimensions: int = Field(default=768, ge=128, le=3072)
     groq_api_key: SecretStr | None = None
     knowledge_model_id: str = Field(default="openai/gpt-oss-20b", min_length=1, max_length=200)
     knowledge_generation_timeout_seconds: int = Field(default=50, ge=10, le=120)
