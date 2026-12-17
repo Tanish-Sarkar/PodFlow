@@ -1,5 +1,6 @@
 from podflow.persistence.db.base import Base
 from podflow.persistence.db.models.knowledge import (
+    ArtifactEvidenceEmbedding,
     ArtifactVersion,
     ArtifactVersionSource,
     ChatMessage,
@@ -16,10 +17,12 @@ from podflow.persistence.db.models.knowledge import (
     ResourceChunk,
     ResourceVersion,
 )
+from podflow.persistence.db.models.storage_operation import StorageOperation
 from podflow.persistence.db.models.user import UserProfile
 from podflow.persistence.db.models.workspace import Workspace, WorkspaceMember
 
 __all__ = [
+    "ArtifactEvidenceEmbedding",
     "ArtifactVersion",
     "ArtifactVersionSource",
     "Base",
@@ -36,6 +39,7 @@ __all__ = [
     "Resource",
     "ResourceChunk",
     "ResourceVersion",
+    "StorageOperation",
     "UserProfile",
     "Workspace",
     "WorkspaceMember",

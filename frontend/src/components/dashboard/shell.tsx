@@ -1,23 +1,22 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PodFlowMark } from "@/components/marketing/icons";
-import type { DevPreviewSession } from "@/lib/dev-session";
+type DashboardIdentity = { isDev: boolean; displayName: string; displayEmail: string };
 import {
   OverviewIcon,
   KnowledgeIcon,
   ChatIcon,
-  PresentationIcon,
-  ExportIcon,
-  IntegrationsIcon,
+  LinkIcon,
   SignOutIcon,
   MenuIcon,
   CloseIcon,
 } from "./icons";
 import { cn } from "@/lib/utils";
 import { createLogger } from "@/lib/logger";
+import { ThemePreferenceControl } from "@/components/theme-provider";
 
 const log = createLogger("DashboardShell");
 
@@ -28,16 +27,14 @@ interface NavItem {
   href: string;
   label: string;
   Icon: React.FC<{ className?: string }>;
-  preview?: boolean;
+  section?: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Overview", Icon: OverviewIcon },
-  { href: "/dashboard/knowledge", label: "Knowledge", Icon: KnowledgeIcon, preview: true },
-  { href: "/dashboard/chat", label: "Chat", Icon: ChatIcon, preview: true },
-  { href: "/dashboard/presentations", label: "Presentations", Icon: PresentationIcon, preview: true },
-  { href: "/dashboard/exports", label: "Exports", Icon: ExportIcon, preview: true },
-  { href: "/dashboard/integrations", label: "Integrations", Icon: IntegrationsIcon, preview: true },
+  { href: "/dashboard", label: "Home", Icon: OverviewIcon },
+  { href: "/dashboard#add-resources-heading", label: "Sources", Icon: LinkIcon, section: "add-resources-heading" },
+  { href: "/dashboard#artifacts-heading", label: "Artifacts", Icon: KnowledgeIcon, section: "artifacts-heading" },
+  { href: "/dashboard/chat", label: "Chat", Icon: ChatIcon },
 ];
 
 // ---------------------------------------------------------------------------
@@ -50,52 +47,24 @@ function NavLink({
 }: {
   item: NavItem;
   active: boolean;
-  onClick?: () => void;
+  onClick?: (item: NavItem) => void;
 }) {
-  const { href, label, Icon, preview } = item;
-
-  // Preview destinations aren't built yet — render a non-navigating button-like element
-  if (preview) {
-    return (
-      <span
-        className={cn(
-          "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-[14px] font-medium cursor-not-allowed select-none",
-          "text-muted/60",
-        )}
-        title={`${label} — coming soon`}
-        aria-disabled="true"
-      >
-        <Icon className="size-[18px] shrink-0 text-muted/40" />
-        <span className="flex-1">{label}</span>
-        <span className="rounded-full bg-tint px-1.5 py-0.5 text-[10px] font-semibold text-primary/70">
-          Soon
-        </span>
-      </span>
-    );
-  }
+  const { href, label, Icon } = item;
 
   return (
     <Link
       href={href}
-      onClick={() => {
+      onNavigate={() => {
         log.info("Nav link clicked", { href, label });
-        onClick?.();
+        onClick?.(item);
       }}
       className={cn(
-        "group flex items-center gap-3 rounded-lg px-3 py-2.5 text-[14px] font-medium transition-colors duration-150",
-        "focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
-        active
-          ? "bg-tint text-primary"
-          : "text-body hover:bg-paper hover:text-ink",
+        "workspace-nav-link relative z-10 flex min-h-12 items-center gap-3 rounded-l-full px-3 text-sm font-medium",
+        active && "font-semibold",
       )}
       aria-current={active ? "page" : undefined}
     >
-      <Icon
-        className={cn(
-          "size-[18px] shrink-0 transition-colors duration-150",
-          active ? "text-primary" : "text-muted group-hover:text-ink",
-        )}
-      />
+      <span className="workspace-nav-icon"><Icon className="size-[18px]" /></span>
       <span className="flex-1">{label}</span>
     </Link>
   );
@@ -107,22 +76,31 @@ function NavLink({
 function SidebarContent({
   session,
   pathname,
+  hash,
   onSignOut,
   onLinkClick,
 }: {
-  session: DevPreviewSession;
+  session: DashboardIdentity;
   pathname: string;
+  hash: string;
   onSignOut: () => void;
-  onLinkClick?: () => void;
+  onLinkClick: (item: NavItem) => void;
 }) {
+  const section = NAV_ITEMS.find((item) => item.section && hash === `#${item.section}`);
+  const activeIndex = NAV_ITEMS.findIndex((item) => {
+    if (pathname.startsWith("/dashboard/artifacts/")) return item.label === "Artifacts";
+    if (pathname === "/dashboard" && section) return item === section;
+    return item.href === pathname;
+  });
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="workspace-rail flex h-full flex-col">
       {/* Logo */}
       <div className="flex h-16 shrink-0 items-center border-b border-line px-4">
         <Link
           href="/dashboard"
-          onClick={onLinkClick}
-          className="inline-flex items-center gap-2.5 rounded-md text-[16px] font-semibold tracking-tight text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          onNavigate={() => onLinkClick(NAV_ITEMS[0])}
+          className="inline-flex items-center gap-2.5 rounded-md text-base font-semibold tracking-tight text-white"
           aria-label="PodFlow dashboard"
         >
           <PodFlowMark className="size-7" />
@@ -131,13 +109,13 @@ function SidebarContent({
       </div>
 
       {/* Nav */}
-      <nav aria-label="Dashboard navigation" className="flex-1 overflow-y-auto px-3 py-4">
-        <ul className="space-y-0.5" role="list">
-          {NAV_ITEMS.map((item) => (
+      <nav aria-label="Dashboard navigation" className="flex-1 py-5 pl-4">
+        <ul className="workspace-nav-list relative grid gap-2" data-active={activeIndex >= 0} style={{ "--nav-row": Math.max(0, activeIndex) } as React.CSSProperties}>
+          {NAV_ITEMS.map((item, index) => (
             <li key={item.href}>
               <NavLink
                 item={item}
-                active={pathname === item.href}
+                active={index === activeIndex}
                 onClick={onLinkClick}
               />
             </li>
@@ -147,8 +125,9 @@ function SidebarContent({
 
       {/* Footer: account + sign-out */}
       <div className="shrink-0 border-t border-line px-3 py-3">
+        <ThemePreferenceControl />
         {/* Developer-preview badge */}
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-dashed border-amber-300 bg-amber-50 px-3 py-2">
+        {session.isDev && <div className="mb-3 flex items-center gap-2 rounded-lg border border-dashed border-amber-300 bg-amber-50 px-3 py-2">
           <span
             className="flex size-5 shrink-0 items-center justify-center rounded bg-amber-400 text-[9px] font-bold text-white"
             aria-hidden="true"
@@ -163,7 +142,7 @@ function SidebarContent({
               Mock session — not real auth
             </p>
           </div>
-        </div>
+        </div>}
 
         {/* Account row */}
         <div className="mb-2 flex items-center gap-2.5 rounded-lg px-2 py-2">
@@ -196,20 +175,23 @@ function SidebarContent({
           className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium text-muted transition-colors duration-150 hover:bg-paper hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           <SignOutIcon className="size-4 shrink-0" />
-          Sign out of preview
+          Sign out
         </button>
       </div>
     </div>
   );
 }
 
+
 // ---------------------------------------------------------------------------
 // Top bar for mobile
 // ---------------------------------------------------------------------------
 function TopBar({
   onMenuOpen,
+  menuOpen,
 }: {
   onMenuOpen: () => void;
+  menuOpen: boolean;
 }) {
   return (
     <header className="flex h-14 items-center justify-between border-b border-line bg-surface px-4 md:hidden">
@@ -225,10 +207,11 @@ function TopBar({
         type="button"
         id="mobile-menu-open"
         onClick={onMenuOpen}
-        className="rounded-lg p-2 text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+        className="inline-flex size-11 items-center justify-center rounded-lg text-muted transition-colors hover:bg-paper hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         aria-label="Open navigation menu"
-        aria-expanded={false}
+        aria-expanded={menuOpen}
         aria-haspopup="dialog"
+        aria-controls="workspace-navigation"
       >
         <MenuIcon className="size-5" />
       </button>
@@ -244,19 +227,60 @@ export function DashboardShell({
   onSignOut,
   children,
 }: {
-  session: DevPreviewSession;
+  session: DashboardIdentity;
   onSignOut: () => void;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [hash, setHash] = useState("");
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const pendingFocus = useRef<NavItem | null>(null);
+
+  useEffect(() => {
+    const updateHash = () => setHash(window.location.hash);
+    updateHash();
+    window.addEventListener("hashchange", updateHash);
+    window.addEventListener("popstate", updateHash);
+    return () => {
+      window.removeEventListener("hashchange", updateHash);
+      window.removeEventListener("popstate", updateHash);
+    };
+  }, [pathname]);
+
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current;
+    if (!mobileOpen || !drawer) return;
+    drawer.showModal();
+    const wide = window.matchMedia("(min-width: 48rem)");
+    const closeOnDesktop = () => {
+      if (wide.matches) setMobileOpen(false);
+    };
+    wide.addEventListener("change", closeOnDesktop);
+    return () => {
+      wide.removeEventListener("change", closeOnDesktop);
+      drawer.close();
+    };
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    const destination = pendingFocus.current;
+    if (mobileOpen || !destination || pathname !== destination.href.split("#")[0]) return;
+    pendingFocus.current = null;
+    document.getElementById(destination.section ?? "dashboard-main")?.focus({ preventScroll: true });
+  }, [hash, mobileOpen, pathname]);
+
+  function selectDestination(item: NavItem) {
+    if (mobileOpen) pendingFocus.current = item;
+    setHash(item.section ? `#${item.section}` : "");
+    setMobileOpen(false);
+  }
 
   log.debug("DashboardShell render", { pathname, mobileOpen, displayName: session.displayName });
 
-  const closeMobile = useCallback(() => {
-    log.debug("Mobile drawer closing");
+  function closeMobile() {
     setMobileOpen(false);
-  }, []);
+  }
 
   function openMobile() {
     log.info("Mobile navigation drawer opened");
@@ -269,35 +293,37 @@ export function DashboardShell({
       {/* Desktop sidebar                                                    */}
       {/* ---------------------------------------------------------------- */}
       <aside
-        className="hidden w-60 shrink-0 border-r border-line bg-surface md:flex md:flex-col"
+        className="sticky top-0 hidden h-dvh w-52 shrink-0 md:flex md:flex-col"
         aria-label="Application sidebar"
       >
         <SidebarContent
           session={session}
           pathname={pathname}
+          hash={hash}
           onSignOut={onSignOut}
+          onLinkClick={selectDestination}
         />
       </aside>
 
       {/* ---------------------------------------------------------------- */}
       {/* Mobile drawer overlay                                              */}
       {/* ---------------------------------------------------------------- */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
-          {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-ink/40 backdrop-blur-sm"
-            aria-hidden="true"
-            onClick={closeMobile}
-          />
-          {/* Drawer */}
-          <div className="absolute inset-y-0 left-0 w-72 bg-surface shadow-lift">
-            <div className="absolute right-3 top-3">
+      <dialog
+        id="workspace-navigation"
+        ref={drawerRef}
+        aria-label="Navigation"
+        className="workspace-dialog fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent text-ink"
+        onCancel={(event) => { event.preventDefault(); closeMobile(); }}
+        onClick={(event) => { if (event.target === event.currentTarget) closeMobile(); }}
+      >
+        {mobileOpen && (
+          <div className="workspace-drawer relative h-full w-72 max-w-[calc(100%-3rem)] overflow-auto bg-surface shadow-lift">
+            <div className="absolute right-2 top-2 z-20">
               <button
                 type="button"
                 id="mobile-menu-close"
                 onClick={closeMobile}
-                className="rounded-lg p-2 text-muted hover:bg-paper hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                className="inline-flex size-11 items-center justify-center rounded-lg text-white hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
                 aria-label="Close navigation menu"
               >
                 <CloseIcon className="size-5" />
@@ -306,22 +332,23 @@ export function DashboardShell({
             <SidebarContent
               session={session}
               pathname={pathname}
+              hash={hash}
               onSignOut={onSignOut}
-              onLinkClick={closeMobile}
+              onLinkClick={selectDestination}
             />
           </div>
-        </div>
-      )}
+        )}
+      </dialog>
 
       {/* ---------------------------------------------------------------- */}
       {/* Main content area                                                  */}
       {/* ---------------------------------------------------------------- */}
       <div className="flex flex-1 flex-col min-w-0">
         {/* Mobile top bar */}
-        <TopBar onMenuOpen={openMobile} />
+        <TopBar onMenuOpen={openMobile} menuOpen={mobileOpen} />
 
         {/* Page content */}
-        <main id="dashboard-main" className="flex-1 overflow-auto">
+        <main id="dashboard-main" tabIndex={-1} className="flex-1 overflow-auto outline-none">
           {children}
         </main>
       </div>

@@ -98,9 +98,9 @@ def test_conversation_attachment_ids_must_be_unique():
 
 
 def test_chat_message_is_trimmed_and_has_a_size_limit():
-    assert ChatMessageCreate(content=" hello ").content == "hello"
+    assert ChatMessageCreate(request_id=uuid.uuid4(), content=" hello ").content == "hello"
     with pytest.raises(ValidationError):
-        ChatMessageCreate(content="x" * 50_001)
+        ChatMessageCreate(request_id=uuid.uuid4(), content="x" * 2_001)
 
 
 def test_share_token_is_random_and_only_sha256_digest_is_persisted():

@@ -1,14 +1,14 @@
 # PodFlow
 
-PodFlow is planned as a knowledge workspace that turns collections of sources into reusable, evidence-linked artifacts. A polished public marketing page and an initial FastAPI/database foundation are implemented; the authenticated product workflows remain planned.
+PodFlow is a knowledge workspace that turns saved resources into reusable, versioned, evidence-linked knowledge artifacts. The repository includes authenticated resource and artifact workflows, private artifact-scoped chat, retrieval over saved artifact evidence, and a public marketing site.
 
 ## Current repository status
 
-- **Public site:** Next.js landing page with responsive interactions, SEO metadata, and browser/accessibility checks.
-- **Backend foundation:** FastAPI health endpoints, SQLAlchemy session/configuration, the initial owner-scoped knowledge schema and Alembic revision, profile/workspace legacy tables, and an authentication dependency scaffold. The configured remote database has not been migrated.
-- **Not implemented yet:** source ingestion, Knowledge Artifacts, RAG chat, generated presentation pages, expiring share links, exports, newsletter sending, PWA, Chrome extension, and third-party connectors.
+- **Implemented:** Next.js dashboard and FastAPI workflows for authenticated resources, extraction, versioned knowledge artifacts, private conversations with multiple pinned artifact versions, hybrid evidence retrieval, cited answers, and artifact exports/shares.
+- **Implemented for chat:** artifact evidence embeddings are persisted in a versioned cache and reused for hybrid retrieval. Global vector search, direct resource attachments, public chat links, connectors, and agentic multi-pass retrieval remain out of scope. Presentation and newsletter capabilities remain separate work.
+- **Database deployment:** the repository contains Alembic migrations, but the configured remote database has not been migrated as part of this work.
 
-The current implementation and verification evidence are tracked in [the repository audit](docs/15_Repository_Audit.md). The intended product and architecture are described separately in [the master specification](docs/00_PodFlow_V2_Master_Specification.md).
+See [Application Implementation](APPLICATION_IMPLEMENTATION.md) for the current end-to-end architecture, API flow, model configuration, operational limits, and verification notes. The intended broader product and architecture are described separately in [the master specification](docs/00_PodFlow_V2_Master_Specification.md).
 
 ## Stack
 

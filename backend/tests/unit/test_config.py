@@ -11,3 +11,17 @@ def test_admin_database_setting_is_migration_only():
     assert "admin_database_url" not in Settings.model_fields
     assert application_settings.database_dsn == runtime_url
     assert migration_settings.database_dsn == admin_url
+
+
+def test_knowledge_provider_settings_keep_api_key_secret_and_model_configurable():
+    settings = Settings(
+        GROQ_API_KEY="local-secret",
+        KNOWLEDGE_MODEL_ID="openai/gpt-oss-20b",
+        KNOWLEDGE_GENERATION_TIMEOUT_SECONDS=40,
+    )
+
+    assert settings.groq_api_key is not None
+    assert settings.groq_api_key.get_secret_value() == "local-secret"
+    assert "local-secret" not in repr(settings.groq_api_key)
+    assert settings.knowledge_model_id == "openai/gpt-oss-20b"
+    assert settings.knowledge_generation_timeout_seconds == 40

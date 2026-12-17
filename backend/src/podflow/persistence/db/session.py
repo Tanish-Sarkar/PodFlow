@@ -1,5 +1,6 @@
 import uuid
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -42,3 +43,13 @@ async def set_rls_user(session: AsyncSession, auth_user_id: uuid.UUID) -> None:
         ),
         {"user_id": str(auth_user_id)},
     )
+
+
+@asynccontextmanager
+async def owner_transaction(auth_user_id: uuid.UUID):
+    """Commit an owner-scoped transaction before returning to the caller."""
+    async with async_session_maker() as session:
+        async with session.begin():
+            await session.execute(text("SELECT set_config('role', 'podflow_runtime', true)"))
+            await set_rls_user(session, auth_user_id)
+            yield session

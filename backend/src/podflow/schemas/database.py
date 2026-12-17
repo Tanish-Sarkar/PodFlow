@@ -106,8 +106,9 @@ class ConversationAttachmentsUpdate(BaseModel):
 
 class ChatMessageCreate(BaseModel):
     role: Literal["user"] = "user"
+    request_id: uuid.UUID
     content: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000)
     ]
 
 
@@ -136,6 +137,12 @@ class ResourceRead(BaseModel):
     kind: Literal["url", "upload"]
     submitted_url: str | None
     title: str | None
+    metadata: dict[str, Any] = Field(default_factory=dict, validation_alias="metadata_json")
+
+    @field_validator("metadata", mode="before")
+    @classmethod
+    def default_metadata(cls, value: Any) -> Any:
+        return {} if value is None else value
     created_at: datetime
     updated_at: datetime
 
@@ -170,11 +177,33 @@ class ConversationRead(BaseModel):
     messages: list["ChatMessageRead"]
 
 
+class ChatCitationRead(BaseModel):
+    citation_order: int
+    artifact_version_id: uuid.UUID | None = None
+    artifact_title: str | None = None
+    source_version_id: uuid.UUID | None = None
+    source_title: str | None = None
+    excerpt: str | None = None
+    locator: dict[str, Any] = Field(default_factory=dict)
+    evidence_id: str | None = None
+
+
 class ChatMessageRead(BaseModel):
     id: uuid.UUID
     role: Literal["user", "assistant", "system"]
     content: str
     created_at: datetime
+    status: Literal["pending", "generating", "answered", "failed"] | None = None
+    failure_code: str | None = None
+    retrieval_mode: Literal["hybrid", "keyword_fallback"] | None = None
+    attempt: int = 0
+    artifact_version_ids: list[uuid.UUID] = Field(default_factory=list)
+    citations: list[ChatCitationRead] = Field(default_factory=list)
+
+
+class ChatTurnRead(BaseModel):
+    question: ChatMessageRead
+    answer: ChatMessageRead | None = None
 
 
 class PresentationRead(BaseModel):

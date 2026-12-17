@@ -123,6 +123,31 @@ class ProcessingRun(Base, TimestampMixin):
             name="ck_processing_runs_timing",
         ),
         Index("ix_processing_runs_owner_created", "owner_id", "created_at"),
+        Index(
+            "uq_processing_runs_active_extraction",
+            "extraction_resource_id",
+            unique=True,
+            postgresql_where=sql_text(
+                "extraction_resource_id IS NOT NULL AND status IN ('queued', 'running')"
+            ),
+        ),
+        Index(
+            "uq_processing_runs_owner_knowledge_request",
+            "owner_id",
+            "knowledge_request_key",
+            unique=True,
+            postgresql_where=sql_text("knowledge_request_key IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "(knowledge_request_key IS NULL AND request_fingerprint IS NULL) OR "
+            "(knowledge_request_key IS NOT NULL AND request_fingerprint IS NOT NULL)",
+            name="ck_processing_runs_knowledge_request_pair",
+        ),
+        CheckConstraint(
+            "request_fingerprint IS NULL OR request_fingerprint ~ '^[0-9a-f]{64}$'",
+            name="ck_processing_runs_request_fingerprint",
+        ),
+        Index("ix_processing_runs_extraction_created", "extraction_resource_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -130,6 +155,12 @@ class ProcessingRun(Base, TimestampMixin):
         ForeignKey("auth.users.id", ondelete="CASCADE"), nullable=False
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    extraction_resource_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("resources.id", ondelete="CASCADE")
+    )
+    knowledge_request_key: Mapped[str | None] = mapped_column(String(128))
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     model_metadata: Mapped[dict[str, Any]] = mapped_column(
@@ -178,6 +209,12 @@ class ArtifactVersion(Base):
         CheckConstraint("version_number > 0", name="ck_artifact_versions_number_positive"),
         ForeignKeyConstraint(["originating_run_id"], ["processing_runs.id"], ondelete="RESTRICT"),
         Index("ix_artifact_versions_artifact_created", "artifact_id", "created_at"),
+        Index(
+            "uq_artifact_versions_originating_run",
+            "originating_run_id",
+            unique=True,
+            postgresql_where=sql_text("originating_run_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -187,6 +224,35 @@ class ArtifactVersion(Base):
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     originating_run_id: Mapped[uuid.UUID | None] = mapped_column()
     content: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ArtifactEvidenceEmbedding(Base):
+    __tablename__ = "artifact_evidence_embeddings"
+    __table_args__ = (
+        CheckConstraint("evidence_id <> ''", name="ck_artifact_evidence_embeddings_id"),
+        CheckConstraint(
+            "text_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_artifact_evidence_embeddings_hash",
+        ),
+        CheckConstraint("embedding_model <> ''", name="ck_artifact_evidence_embeddings_model"),
+        CheckConstraint("dimensions > 0", name="ck_artifact_evidence_embeddings_dimensions"),
+        Index(
+            "ix_artifact_evidence_embeddings_version_model",
+            "artifact_version_id", "embedding_model", "dimensions",
+        ),
+    )
+
+    artifact_version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("artifact_versions.id", ondelete="CASCADE"), primary_key=True
+    )
+    evidence_id: Mapped[str] = mapped_column(String(300), primary_key=True)
+    embedding_model: Mapped[str] = mapped_column(String(200), primary_key=True)
+    dimensions: Mapped[int] = mapped_column(Integer, primary_key=True)
+    text_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    embedding: Mapped[list[float]] = mapped_column(Vector(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -265,7 +331,41 @@ class ChatMessage(Base):
     __tablename__ = "chat_messages"
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant', 'system')", name="ck_chat_messages_role"),
+        CheckConstraint(
+            "(role = 'user' AND status IN ('pending', 'generating', 'answered', 'failed') "
+            "AND parent_message_id IS NULL) OR "
+            "(role IN ('assistant', 'system') AND status IS NULL)",
+            name="ck_chat_messages_turn_state",
+        ),
+        CheckConstraint(
+            "(request_id IS NULL AND request_fingerprint IS NULL) OR "
+            "(request_id IS NOT NULL AND request_fingerprint ~ '^[0-9a-f]{64}$')",
+            name="ck_chat_messages_request_pair",
+        ),
+        CheckConstraint("attempt >= 0", name="ck_chat_messages_attempt"),
+        CheckConstraint(
+            "retrieval_mode IS NULL OR "
+            "(role = 'assistant' AND retrieval_mode IN ('hybrid', 'keyword_fallback'))",
+            name="ck_chat_messages_retrieval_mode",
+        ),
+        CheckConstraint(
+            "parent_message_id IS NULL OR role = 'assistant'",
+            name="ck_chat_messages_parent_role",
+        ),
         Index("ix_chat_messages_conversation_created", "conversation_id", "created_at"),
+        Index(
+            "uq_chat_messages_request",
+            "conversation_id",
+            "request_id",
+            unique=True,
+            postgresql_where=sql_text("request_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_chat_messages_parent",
+            "parent_message_id",
+            unique=True,
+            postgresql_where=sql_text("parent_message_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -274,6 +374,16 @@ class ChatMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    request_id: Mapped[uuid.UUID | None] = mapped_column()
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    status: Mapped[str | None] = mapped_column(String(16))
+    failure_code: Mapped[str | None] = mapped_column(String(100))
+    retrieval_mode: Mapped[str | None] = mapped_column(String(24))
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    generation_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    parent_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="CASCADE")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -308,6 +418,15 @@ class MessageCitation(Base):
             ondelete="CASCADE",
             name="fk_message_citations_chunk_version",
         ),
+        ForeignKeyConstraint(
+            ["message_id", "artifact_version_id"],
+            [
+                "message_artifact_versions.message_id",
+                "message_artifact_versions.artifact_version_id",
+            ],
+            ondelete="CASCADE",
+            name="fk_message_citations_artifact_scope",
+        ),
         ForeignKeyConstraint(["resource_version_id"], ["resource_versions.id"], ondelete="CASCADE"),
         UniqueConstraint("message_id", "citation_order", name="uq_message_citations_order"),
     )
@@ -320,6 +439,13 @@ class MessageCitation(Base):
     resource_chunk_id: Mapped[uuid.UUID | None] = mapped_column()
     resource_version_id: Mapped[uuid.UUID | None] = mapped_column()
     quote: Mapped[str | None] = mapped_column(Text)
+    artifact_version_id: Mapped[uuid.UUID | None] = mapped_column()
+    artifact_title: Mapped[str | None] = mapped_column(Text)
+    source_title: Mapped[str | None] = mapped_column(Text)
+    evidence_id: Mapped[str | None] = mapped_column(String(300))
+    locator: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=sql_text("'{}'::jsonb")
+    )
 
 
 class Presentation(Base):

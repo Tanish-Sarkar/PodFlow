@@ -17,7 +17,7 @@ This repository distinguishes the intended product from the current implementati
 | Backend environment and Supabase setup | [18 — Backend environment setup](18_Backend_Environment_and_Supabase_Setup.md) | Phase 1 environment-only configuration. No schema/routes. |
 | Database schema, ownership and migration workflow | [19 — Database schema and migrations](19_Database_Schema_and_Migrations.md) | Current ORM schema and incremental migration, with embedding/RLS target caveats. |
 | Resource registration plan | [Resource registration](resource-registration-plan.md) | Design for the upcoming resource intake workflow. |
-| Development procedures | [Skills index](../.agents/skills/README.md) and `.agents/rules/rules_of_code.md` | Reusable testing and engineering instructions. |
+| Development procedures | [Skills index](../.agents/skills/README.md) and [repository instructions](../AGENTS.md) | Reusable testing and engineering instructions. |
 
 If a code path, migration, command result, and planning statement disagree about what exists, use the code and reproducible command result, then update the docs. Do not silently rewrite a target requirement into an implemented feature.
 
@@ -48,3 +48,4 @@ FastAPI -> /api/v1/health/* -> SQLAlchemy -> configured PostgreSQL connection
 ```
 
 The intended future shape—dashboard, PWA, extension, artifacts, chat, presentations, exports, sharing, and connectors through a central API—is in the master specification. Consult the current code to establish implementation status; older planning snapshots remain available in Git history.
+

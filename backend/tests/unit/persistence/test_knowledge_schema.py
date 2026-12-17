@@ -8,13 +8,17 @@ from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint, 
 from sqlalchemy.dialects import postgresql
 
 from podflow.persistence.db.models import (
+    ArtifactEvidenceEmbedding,
     ArtifactVersion,
     Base,
+    ChatMessage,
     KnowledgeArtifact,
+    MessageCitation,
     PresentationShare,
     Resource,
     ResourceChunk,
     ResourceVersion,
+    StorageOperation,
 )
 from podflow.schemas.database import (
     ArtifactVersionRead,
@@ -70,10 +74,91 @@ def test_chunks_use_unfixed_pgvector_and_record_model_metadata():
     assert "CAST(%(embedding)s AS vector)" in str(statement.compile(dialect=postgresql.dialect()))
 
 
+def test_artifact_evidence_embeddings_are_versioned_and_record_model_dimensions():
+    table = ArtifactEvidenceEmbedding.__table__
+    assert table.c.embedding.type.get_col_spec() == "vector"
+    assert table.c.embedding_model.primary_key
+    assert table.c.dimensions.primary_key
+    assert table.c.text_hash.type.length == 64
+    assert next(iter(table.c.artifact_version_id.foreign_keys)).target_fullname == (
+        "artifact_versions.id"
+    )
+    statement = insert(ArtifactEvidenceEmbedding).values(
+        artifact_version_id=uuid.uuid4(), evidence_id="version:0",
+        embedding_model="gemini-embedding-001", dimensions=768,
+        text_hash="a" * 64, embedding=[0.2, 0.4],
+    )
+    assert "CAST(%(embedding)s AS vector)" in str(
+        statement.compile(dialect=postgresql.dialect())
+    )
+
+
 def test_artifact_versions_are_versioned_and_store_structured_content():
     assert ArtifactVersion.__table__.c.content.type.__class__.__name__ == "JSONB"
     assert _constraint("artifact_versions", UniqueConstraint, "uq_artifact_versions_number")
     assert KnowledgeArtifact.__table__.c.owner_id.nullable is False
+
+
+def test_chat_turn_state_and_citations_preserve_pinned_provenance():
+    message_table = ChatMessage.__table__
+    assert message_table.c.request_id.nullable
+    assert message_table.c.request_fingerprint.type.length == 64
+    assert message_table.c.status.type.length == 16
+    assert message_table.c.retrieval_mode.type.length == 24
+    assert any(index.name == "uq_chat_messages_request" for index in message_table.indexes)
+    assert any(index.name == "uq_chat_messages_parent" for index in message_table.indexes)
+    assert MessageCitation.__table__.c.locator.type.__class__.__name__ == "JSONB"
+    assert _constraint(
+        "message_citations", ForeignKeyConstraint, "fk_message_citations_artifact_scope"
+    )
+
+
+def test_extraction_attempt_target_and_active_run_index():
+    from podflow.persistence.db.models.knowledge import ProcessingRun
+
+    table = ProcessingRun.__table__
+    assert table.c.extraction_resource_id.nullable
+    assert table.c.lease_expires_at.nullable
+    index = next(i for i in table.indexes if i.name == "uq_processing_runs_active_extraction")
+    assert index.unique
+    predicate = str(index.dialect_options["postgresql"]["where"])
+    assert "extraction_resource_id IS NOT NULL" in predicate
+    assert "'queued'" in predicate and "'running'" in predicate
+
+
+def test_knowledge_generation_schema_supports_idempotency_and_single_publication():
+    from podflow.persistence.db.models.knowledge import ProcessingRun
+
+    run_table = ProcessingRun.__table__
+    assert run_table.c.knowledge_request_key.type.length == 128
+    assert run_table.c.request_fingerprint.type.length == 64
+    request_index = next(
+        i for i in run_table.indexes if i.name == "uq_processing_runs_owner_knowledge_request"
+    )
+    assert request_index.unique
+    assert "knowledge_request_key IS NOT NULL" in str(
+        request_index.dialect_options["postgresql"]["where"]
+    )
+    run_artifact_index = next(
+        i
+        for i in ArtifactVersion.__table__.indexes
+        if i.name == "uq_artifact_versions_originating_run"
+    )
+    assert run_artifact_index.unique
+
+
+def test_storage_operation_persists_owner_scoped_recovery_intents():
+    table = StorageOperation.__table__
+    assert next(iter(table.c.owner_id.foreign_keys)).target_fullname == "auth.users.id"
+    assert table.c.resource_id.nullable
+    assert _constraint("storage_operations", UniqueConstraint, "uq_storage_operations_kind_path")
+    assert (
+        _constraint("storage_operations", CheckConstraint, "ck_storage_operations_owner_path")
+        is not None
+    )
+    index = next(i for i in table.indexes if i.name == "uq_storage_operations_active_upload")
+    assert index.unique
+    assert "status = 'pending'" in str(index.dialect_options["postgresql"]["where"])
 
 
 def test_migration_declares_owner_policy_for_each_new_table():
@@ -81,7 +166,7 @@ def test_migration_declares_owner_policy_for_each_new_table():
         Path(__file__).parents[3]
         / "alembic"
         / "versions"
-        / "c2f3a61d740b_initial_knowledge_schema.py"
+        / "0003_initial_knowledge_schema.py"
     )
     spec = importlib.util.spec_from_file_location("knowledge_schema_migration", migration_path)
     assert spec is not None and spec.loader is not None
@@ -98,7 +183,7 @@ def test_share_resolver_checks_expiry_revocation_and_returns_only_snapshot():
         Path(__file__).parents[3]
         / "alembic"
         / "versions"
-        / "c2f3a61d740b_initial_knowledge_schema.py"
+        / "0003_initial_knowledge_schema.py"
     )
     source = migration_path.read_text(encoding="utf-8")
     resolver = source.split("CREATE FUNCTION public.resolve_presentation_share", 1)[1]

@@ -1,13 +1,8 @@
 import type { Metadata, Viewport } from "next";
-import { Geist } from "next/font/google";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, isIndexable, siteUrl } from "@/lib/site";
 import { WebVitalsLoader } from "@/components/web-vitals-loader";
+import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
 
 // Web Vitals reporting is opt-in, so the client code is not shipped unless it is used.
 const reportWebVitals =
@@ -25,19 +20,18 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#F7F7F3",
-  colorScheme: "light",
+  themeColor: [{ media: "(prefers-color-scheme: light)", color: "#F8F7F3" }, { media: "(prefers-color-scheme: dark)", color: "#181818" }],
+  colorScheme: "light dark",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} h-full antialiased`}
-    >
+    <html lang="en" className="h-full antialiased">
       <body className="min-h-full flex flex-col">
-        {reportWebVitals ? <WebVitalsLoader /> : null}
-        {children}
+        <ThemeProvider>
+          {reportWebVitals ? <WebVitalsLoader /> : null}
+          {children}
+        </ThemeProvider>
       </body>
     </html>
   );

@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 const isProduction = process.env.NODE_ENV === "production";
@@ -42,13 +43,17 @@ function waitlistOrigin(): string | null {
  * When the authenticated app and API calls arrive, extend `connect-src` with the
  * API and Supabase origins deliberately rather than loosening the policy.
  */
-const connectSources = ["'self'", vitalsOrigin(), waitlistOrigin()].filter(Boolean).join(" ");
+function configuredOrigin(value: string | undefined): string | null {
+  try { return value ? new URL(value).origin : null; } catch { return null; }
+}
+
+const connectSources = ["'self'", vitalsOrigin(), waitlistOrigin(), configuredOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL), configuredOrigin(process.env.NEXT_PUBLIC_API_URL)].filter(Boolean).join(" ");
 
 const contentSecurityPolicy = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https:",
   "font-src 'self'",
   `connect-src ${connectSources}`,
   "object-src 'none'",
@@ -67,10 +72,12 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
+    root: path.resolve(__dirname),
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],
@@ -80,8 +87,15 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     // The development server needs eval/websocket sources for HMR, so the policy is production-only.
-    if (!isProduction) return [];
-    return [{ source: "/(.*)", headers: securityHeaders }];
+    const privateShareHeaders = [
+      { key: "Cache-Control", value: "private, no-store, no-cache, max-age=0, must-revalidate" },
+      { key: "Referrer-Policy", value: "no-referrer" },
+      { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+    ];
+    return [
+      ...(isProduction ? [{ source: "/(.*)", headers: securityHeaders }] : []),
+      { source: "/shared", headers: privateShareHeaders },
+    ];
   },
 };
 

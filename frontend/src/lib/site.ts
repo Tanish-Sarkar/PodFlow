@@ -10,10 +10,10 @@
 
 export const SITE_NAME = "PodFlow";
 
-export const SITE_TITLE = "PodFlow | A focused research workspace";
+export const SITE_TITLE = "PodFlow | Research connected to its sources";
 
 export const SITE_DESCRIPTION =
-  "PodFlow is a planned research workspace for analysts, writers, and teams, turning selected sources into concise, cited knowledge and reusable memory clips.";
+  "Bring links and supported documents together, create a cited Knowledge Artifact, and ask questions with the evidence in view.";
 
 function parseSiteUrl(raw: string | undefined): URL | null {
   const value = raw?.trim();

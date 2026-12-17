@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ from podflow.api.dependencies import auth
 from podflow.api.v1 import workflows
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
+    Conversation,
     KnowledgeArtifact,
     Resource,
 )
@@ -21,11 +23,19 @@ from podflow.schemas.database import (
     ConversationRead,
     ResourceBatchCreate,
 )
+from podflow.security.resource_probe import ProbeFailure
 
 
 def run_sync(coroutine):
     """Drive coroutines whose mocked dependencies complete without external I/O."""
     return asyncio.run(coroutine)
+
+
+class UploadRequest:
+    headers = {"authorization": "Bearer test-token"}
+
+    async def stream(self):
+        yield b"%PDF-1.7\nexample"
 
 
 class FakeResult:
@@ -45,6 +55,14 @@ class FakeResult:
         return self._rows
 
 
+class FakeScalarRows:
+    def __init__(self, result):
+        self.result = result
+
+    def all(self):
+        return self.result.scalars()
+
+
 class FakeSession:
     def __init__(self, results=()):
         self.results = list(results)
@@ -56,6 +74,10 @@ class FakeSession:
         self.statements.append(statement)
         return self.results.pop(0) if self.results else FakeResult()
 
+    async def scalars(self, statement, *args, **kwargs):
+        self.statements.append(statement)
+        return FakeScalarRows(self.results.pop(0) if self.results else FakeResult())
+
     def add(self, value):
         self.added.append(value)
 
@@ -64,6 +86,261 @@ class FakeSession:
 
     async def flush(self):
         return None
+
+
+def test_owned_conversation_can_lock_scope_writers():
+    conversation_id, owner_id = uuid.uuid4(), uuid.uuid4()
+    conversation = Conversation(id=conversation_id, owner_id=owner_id)
+    db = FakeSession([FakeResult(scalar=conversation)])
+
+    result = run_sync(workflows._owned_conversation(
+        db, conversation_id, owner_id, lock_for_update=True
+    ))
+
+    assert result is conversation
+    assert "FOR UPDATE" in str(db.statements[0]).upper()
+
+
+def test_chat_message_refresh_includes_pinned_scope_and_citation_snapshot():
+    from podflow.persistence.db.models.knowledge import ChatMessage, MessageCitation
+
+    message_id, artifact_version_id, source_version_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    message = ChatMessage(
+        id=message_id,
+        conversation_id=uuid.uuid4(),
+        role="assistant",
+        content="A cited answer. [1]",
+        created_at=datetime.now(UTC),
+        status=None,
+        attempt=0,
+        retrieval_mode="keyword_fallback",
+    )
+    citation = MessageCitation(
+        message_id=message_id,
+        citation_order=1,
+        artifact_version_id=artifact_version_id,
+        artifact_title="Operating Systems v2",
+        evidence_id=f"{artifact_version_id}:3",
+        resource_version_id=source_version_id,
+        source_title="Process model",
+        quote="Each process has a private address space.",
+        locator={"items": [{"kind": "page", "page": 4}]},
+    )
+    db = FakeSession([
+        FakeResult(scalars=[artifact_version_id]),
+        FakeResult(scalars=[citation]),
+    ])
+
+    result = run_sync(workflows._chat_message_read(db, message))
+
+    assert result.artifact_version_ids == [artifact_version_id]
+    assert result.retrieval_mode == "keyword_fallback"
+    assert result.citations[0].artifact_version_id == artifact_version_id
+    assert result.citations[0].source_version_id == source_version_id
+    assert result.citations[0].excerpt == "Each process has a private address space."
+    assert result.citations[0].locator == {"items": [{"kind": "page", "page": 4}]}
+
+
+def test_chat_question_accepts_then_processes_once(monkeypatch):
+    from podflow.chat.turns import AcceptedTurn
+    from podflow.schemas.database import ChatMessageCreate, ChatMessageRead, ChatTurnRead
+
+    owner_id, conversation_id, message_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+    calls = []
+
+    async def accept(*args):
+        calls.append(("accept", args))
+        return AcceptedTurn(message_id, "pending", True)
+
+    async def process(*args):
+        calls.append(("process", args))
+
+    async def read(*args):
+        calls.append(("read", args))
+        item = ChatMessageRead(
+            id=message_id, role="user", content="Question", created_at=datetime.now(UTC),
+            status="answered",
+        )
+        return ChatTurnRead(question=item)
+
+    monkeypatch.setattr(workflows, "accept_question", accept)
+    monkeypatch.setattr(workflows, "process_chat_turn", process)
+    monkeypatch.setattr(workflows, "_chat_turn_read", read)
+
+    result = run_sync(workflows.create_user_message(
+        conversation_id,
+        ChatMessageCreate(request_id=uuid.uuid4(), content="Question"),
+        user,
+    ))
+
+    assert [call[0] for call in calls] == ["accept", "process", "read"]
+    assert result.question.status == "answered"
+
+
+def test_empty_scope_does_not_start_chat_generation(monkeypatch):
+    from podflow.chat.turns import ChatTurnError
+    from podflow.schemas.database import ChatMessageCreate
+
+    async def reject(*args):
+        raise ChatTurnError(409, "empty_artifact_scope")
+
+    async def should_not_process(*args):
+        pytest.fail("provider generation must not run for empty scope")
+
+    monkeypatch.setattr(workflows, "accept_question", reject)
+    monkeypatch.setattr(workflows, "process_chat_turn", should_not_process)
+    with pytest.raises(HTTPException) as error:
+        run_sync(workflows.create_user_message(
+            uuid.uuid4(),
+            ChatMessageCreate(request_id=uuid.uuid4(), content="Question"),
+            UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4()),
+        ))
+    assert error.value.status_code == 409
+    assert error.value.detail == "empty_artifact_scope"
+
+
+def test_document_share_list_scopes_owner_and_hides_tokens():
+    owner = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+    share_id, presentation_id = uuid.uuid4(), uuid.uuid4()
+    expires = datetime(2027, 1, 1, tzinfo=UTC)
+    db = FakeSession([FakeResult(rows=[
+        (SimpleNamespace(id=share_id, expires_at=expires), SimpleNamespace(id=presentation_id))
+    ])])
+    response = Response()
+    result = run_sync(workflows.list_document_shares(
+        uuid.uuid4(), uuid.uuid4(), response, owner, db
+    ))
+    query = str(db.statements[0])
+    assert "knowledge_artifacts.owner_id" in query
+    assert "presentations.owner_id" in query
+    assert "presentation_shares.revoked_at IS NULL" in query
+    assert result == [{"presentation_id": presentation_id, "share_id": share_id,
+                       "expires_at": expires}]
+    assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_upload_duplicate_does_not_write_to_storage(monkeypatch):
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+
+    @asynccontextmanager
+    async def transaction(owner):
+        yield FakeSession()
+
+    async def duplicate(*args):
+        raise HTTPException(409, "This file is already registered")
+
+    async def unexpected_storage(*args):
+        pytest.fail("duplicate must not be uploaded")
+
+    monkeypatch.setattr(workflows, "storage_request", unexpected_storage)
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "reserve_upload", duplicate)
+    with pytest.raises(HTTPException) as exc:
+        run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", user.auth_user_id))
+    assert exc.value.status_code == 409
+
+
+def test_upload_creates_owned_resource_after_storage(monkeypatch):
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+    calls = []
+    operation = SimpleNamespace(id=uuid.uuid4(), storage_path=f"{user.auth_user_id}/file")
+    now = datetime.now(UTC)
+
+    @asynccontextmanager
+    async def transaction(owner):
+        calls.append(("begin", owner))
+        yield FakeSession()
+        calls.append(("commit", owner))
+
+    async def reserve(*args):
+        return operation
+
+    async def finalize(*args):
+        return Resource(
+            id=uuid.uuid4(), owner_id=user.auth_user_id, kind="upload",
+            submitted_url=None, title="example.pdf", metadata_json={},
+            created_at=now, updated_at=now,
+        )
+
+    async def storage(*args):
+        calls.append(args)
+
+    monkeypatch.setattr(workflows, "storage_request", storage)
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "reserve_upload", reserve)
+    monkeypatch.setattr(workflows, "finalize_upload", finalize)
+    resource = run_sync(
+        workflows.upload_resource(UploadRequest(), "example.pdf", user.auth_user_id)
+    )
+    assert resource.owner_id == user.auth_user_id
+    assert resource.title == "example.pdf"
+    assert calls[1][0] == "commit"
+    assert calls[2][0] == "POST"
+    assert calls[2][1].startswith(f"{user.auth_user_id}/")
+
+
+@pytest.mark.parametrize("stored", [b"%PDF-1.7\nexample", b"different", None])
+def test_upload_resolves_ambiguous_storage_result(monkeypatch, stored):
+    owner_id = uuid.uuid4()
+    operation = SimpleNamespace(id=uuid.uuid4(), storage_path=f"{owner_id}/file")
+    calls = []
+    now = datetime.now(UTC)
+
+    @asynccontextmanager
+    async def transaction(owner):
+        yield FakeSession()
+
+    async def reserve(*args):
+        return operation
+
+    async def finalize(*args):
+        calls.append("finalized")
+        return Resource(
+            id=uuid.uuid4(), owner_id=owner_id, kind="upload", submitted_url=None,
+            title="example.pdf", metadata_json={}, created_at=now, updated_at=now,
+        )
+
+    async def storage(method, *args):
+        if method == "POST":
+            raise HTTPException(502, "File storage request failed")
+        assert method == "GET"
+        return stored
+
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "reserve_upload", reserve)
+    monkeypatch.setattr(workflows, "finalize_upload", finalize)
+    monkeypatch.setattr(workflows, "storage_request", storage)
+    if stored == b"%PDF-1.7\nexample":
+        result = run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", owner_id))
+        assert result.owner_id == owner_id
+        assert calls == ["finalized"]
+    else:
+        with pytest.raises(HTTPException) as exc:
+            run_sync(workflows.upload_resource(UploadRequest(), "example.pdf", owner_id))
+        assert exc.value.status_code == 502
+        assert calls == []
+
+
+def test_delete_unowned_resource_never_touches_storage(monkeypatch):
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+
+    @asynccontextmanager
+    async def transaction(owner):
+        yield FakeSession()
+
+    async def not_found(*args):
+        raise HTTPException(404, "Resource not found")
+
+    async def unexpected_storage(*args):
+        pytest.fail("unowned resource must not touch storage")
+
+    monkeypatch.setattr(workflows, "storage_request", unexpected_storage)
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "prepare_deletion", not_found)
+    with pytest.raises(HTTPException) as exc:
+        run_sync(workflows.delete_resource(uuid.uuid4(), UploadRequest(), user.auth_user_id))
+    assert exc.value.status_code == 404
 
 
 def test_private_route_auth_dependency_rejects_missing_and_invalid_bearer_tokens(monkeypatch):
@@ -171,16 +448,56 @@ def test_owner_scoped_reads_and_mutations_hide_other_users_records(target):
     assert user.auth_user_id in db.statements[0].compile().params.values()
 
 
-def test_resource_delete_returns_not_found_for_unowned_record():
+def test_resource_delete_returns_not_found_for_unowned_record(monkeypatch):
     user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
-    db = FakeSession([FakeResult(rowcount=0)])
 
-    async def run():
-        await workflows.delete_resource(uuid.uuid4(), user, db)
+    @asynccontextmanager
+    async def transaction(owner):
+        yield FakeSession([FakeResult(), FakeResult()])
+
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
 
     with pytest.raises(HTTPException) as result:
-        run_sync(run())
+        run_sync(workflows.delete_resource(uuid.uuid4(), UploadRequest(), user.auth_user_id))
     assert result.value.status_code == 404
+
+
+@pytest.mark.parametrize("storage_fails", [False, True])
+def test_delete_commits_intent_before_storage(monkeypatch, storage_fails):
+    owner = uuid.uuid4()
+    operation = SimpleNamespace(
+        id=uuid.uuid4(), storage_path=f"{owner}/file", status="pending"
+    )
+    events = []
+
+    @asynccontextmanager
+    async def transaction(user):
+        events.append("begin")
+        yield FakeSession()
+        events.append("commit")
+
+    async def prepare(*args):
+        events.append("prepare")
+        return operation
+
+    async def storage(*args):
+        assert events == ["begin", "prepare", "commit"]
+        events.append("storage")
+        if storage_fails:
+            raise HTTPException(502, "Storage unavailable")
+
+    async def complete(*args):
+        events.append("complete")
+
+    monkeypatch.setattr(workflows, "owner_transaction", transaction)
+    monkeypatch.setattr(workflows, "prepare_deletion", prepare)
+    monkeypatch.setattr(workflows, "storage_request", storage)
+    monkeypatch.setattr(workflows, "complete_deletion", complete)
+    run_sync(workflows.delete_resource(uuid.uuid4(), UploadRequest(), owner))
+    if storage_fails:
+        assert events == ["begin", "prepare", "commit", "storage"]
+    else:
+        assert events == ["begin", "prepare", "commit", "storage", "begin", "complete", "commit"]
 
 
 def test_batch_registration_reports_created_and_same_paste_duplicate(monkeypatch):
@@ -220,6 +537,169 @@ def test_batch_registration_reports_created_and_same_paste_duplicate(monkeypatch
     assert result.results[1].resource.id == resource.id
     assert probes == ["https://example.com/"]
     assert user.auth_user_id in db.statements[0].compile().params.values()
+
+
+def test_batch_registration_saves_the_title_returned_by_the_probe(monkeypatch):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(), owner_id=owner_id, kind="url", submitted_url="https://example.com/",
+        title="Article title", metadata_json={}, created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db = FakeSession([
+        FakeResult(scalars=[]), FakeResult(scalar=resource.id), FakeResult(scalar=resource)
+    ])
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+
+    async def probe(url):
+        return "Article title"
+
+    monkeypatch.setattr(workflows, "check_url_available", probe)
+    result = run_sync(workflows.create_resources_batch(
+        ResourceBatchCreate(text="https://example.com"), user, db
+    ))
+    assert db.statements[1].compile().params["title"] == "Article title"
+    assert result.results[0].resource.title == "Article title"
+
+
+@pytest.mark.parametrize("found_title", ["Indexed article", None])
+def test_batch_registration_saves_challenged_url_with_unverified_status(monkeypatch, found_title):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(), owner_id=owner_id, kind="url", submitted_url="https://example.com/",
+        title=found_title, metadata_json={}, created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db = FakeSession([
+        FakeResult(scalars=[]), FakeResult(scalar=resource.id), FakeResult(scalar=resource)
+    ])
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+
+    async def probe(url):
+        raise ProbeFailure("site_challenge")
+
+    async def search(url):
+        return found_title
+
+    monkeypatch.setattr(workflows, "check_url_available", probe)
+    monkeypatch.setattr(workflows, "search_indexed_title", search)
+    result = run_sync(workflows.create_resources_batch(
+        ResourceBatchCreate(text="https://example.com"), user, db
+    ))
+    assert result.results[0].status == "created"
+    assert result.results[0].error_code == "availability_unverified"
+    assert result.results[0].resource.title == found_title
+
+
+def test_refresh_title_rejects_unowned_resource_without_probing(monkeypatch):
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=uuid.uuid4())
+    db = FakeSession([FakeResult(scalar=None)])
+
+    async def unexpected_probe(url):
+        pytest.fail("unowned URL was probed")
+
+    monkeypatch.setattr(workflows, "check_url_available", unexpected_probe)
+    with pytest.raises(HTTPException) as result:
+        run_sync(workflows.refresh_resource_title(uuid.uuid4(), user, db))
+    assert result.value.status_code == 404
+    assert user.auth_user_id in db.statements[0].compile().params.values()
+
+
+def test_refresh_title_uses_index_for_challenged_owned_url(monkeypatch):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(), owner_id=owner_id, kind="url", submitted_url="https://example.com/",
+        title=None, metadata_json={}, created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
+    )
+    db = FakeSession([FakeResult(scalar=resource), FakeResult(scalar=resource)])
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+
+    async def probe(url):
+        raise ProbeFailure("site_challenge")
+
+    async def search(url):
+        return "Indexed title"
+
+    monkeypatch.setattr(workflows, "check_url_available", probe)
+    monkeypatch.setattr(workflows, "search_indexed_title", search)
+    run_sync(workflows.refresh_resource_title(resource.id, user, db))
+    assert db.statements[1].compile().params["title"] == "Indexed title"
+    assert owner_id in db.statements[1].compile().params.values()
+
+
+def test_batch_registration_preserves_partial_results_and_original_line_numbers(monkeypatch):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(),
+        owner_id=owner_id,
+        kind="url",
+        submitted_url="https://good.example/",
+        title=None,
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db = FakeSession(
+        [FakeResult(scalars=[]), FakeResult(scalar=resource.id), FakeResult(scalar=resource)]
+    )
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+    probes = []
+
+    async def probe(url):
+        probes.append(url)
+        if "offline" in url:
+            raise ProbeFailure("timeout")
+
+    monkeypatch.setattr(workflows, "check_url_available", probe)
+    result = run_sync(
+        workflows.create_resources_batch(
+            ResourceBatchCreate(text="\nhttps://good.example\nnot a URL\nhttps://offline.example\n"),
+            user,
+            db,
+        )
+    )
+
+    assert [(item.line_number, item.status) for item in result.results] == [
+        (2, "created"),
+        (3, "invalid"),
+        (4, "unavailable"),
+    ]
+    assert result.results[2].error_code == "timeout"
+    assert len(probes) == 2
+    assert all(owner_id in statement.compile().params.values() for statement in db.statements)
+
+
+def test_batch_registration_returns_owned_duplicate_without_probe(monkeypatch):
+    owner_id = uuid.uuid4()
+    resource = Resource(
+        id=uuid.uuid4(),
+        owner_id=owner_id,
+        kind="url",
+        submitted_url="https://saved.example/",
+        title=None,
+        metadata_json={},
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    db = FakeSession([FakeResult(scalars=[resource])])
+    user = UserProfile(id=uuid.uuid4(), auth_user_id=owner_id)
+
+    async def unexpected_probe(url):
+        pytest.fail(f"already registered URL was probed: {url}")
+
+    monkeypatch.setattr(workflows, "check_url_available", unexpected_probe)
+    result = run_sync(
+        workflows.create_resources_batch(
+            ResourceBatchCreate(text="https://saved.example"),
+            user,
+            db,
+        )
+    )
+
+    assert result.results[0].status == "already_exists"
+    assert result.results[0].resource.id == resource.id
+    assert len(db.statements) == 1
+    assert owner_id in db.statements[0].compile().params.values()
 
 
 def test_artifact_list_returns_latest_version_in_one_query():

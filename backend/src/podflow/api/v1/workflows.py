@@ -5,13 +5,16 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import delete, func, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import ValidationError
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from podflow.api.dependencies.auth import get_current_user
+from podflow.api.dependencies.auth import get_current_user, get_verified_subject
+from podflow.chat.turns import accept_question, process_chat_turn, retry_question
+from podflow.knowledge.document import build_document, document_snapshot
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
     ChatMessage,
@@ -19,19 +22,22 @@ from podflow.persistence.db.models.knowledge import (
     ConversationArtifact,
     KnowledgeArtifact,
     MessageArtifactVersion,
+    MessageCitation,
     Presentation,
     PresentationShare,
     Resource,
 )
 from podflow.persistence.db.models.user import UserProfile
-from podflow.persistence.db.session import get_db
+from podflow.persistence.db.session import get_db, owner_transaction
 from podflow.schemas.database import (
     ArtifactCreate,
     ArtifactRead,
     ArtifactVersionCreate,
     ArtifactVersionRead,
+    ChatCitationRead,
     ChatMessageCreate,
     ChatMessageRead,
+    ChatTurnRead,
     ConversationAttachmentsUpdate,
     ConversationCreate,
     ConversationRead,
@@ -46,8 +52,17 @@ from podflow.schemas.database import (
     ResourceCreate,
     ResourceRead,
 )
+from podflow.schemas.knowledge_artifact import KnowledgeArtifactContent
 from podflow.security.presentation_shares import generate_share_token
 from podflow.security.resource_probe import ProbeFailure, check_url_available
+from podflow.security.title_search import search_indexed_title
+from podflow.security.upload_storage import storage_request, validate_upload
+from podflow.storage.operations import (
+    complete_deletion,
+    finalize_upload,
+    prepare_deletion,
+    reserve_upload,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["workflows"])
 private_router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -100,11 +115,11 @@ async def _resource_for_url(db: AsyncSession, owner_id: uuid.UUID, url: str) -> 
 
 
 async def _insert_url_resource(
-    db: AsyncSession, owner_id: uuid.UUID, url: str
+    db: AsyncSession, owner_id: uuid.UUID, url: str, title: str | None = None
 ) -> tuple[Resource, bool]:
     statement = (
         pg_insert(Resource)
-        .values(owner_id=owner_id, kind="url", submitted_url=url, metadata_json={})
+        .values(owner_id=owner_id, kind="url", submitted_url=url, title=title, metadata_json={})
         .on_conflict_do_nothing(
             index_elements=[Resource.owner_id, Resource.submitted_url],
             index_where=Resource.kind == "url",
@@ -139,10 +154,12 @@ async def create_resource(
     if existing:
         return existing
     try:
-        await check_url_available(url)
+        title = await check_url_available(url)
     except ProbeFailure as exc:
-        raise HTTPException(422, f"URL unavailable: {exc.code}") from exc
-    resource, _ = await _insert_url_resource(db, user.auth_user_id, url)
+        if exc.code != "site_challenge":
+            raise HTTPException(422, f"URL unavailable: {exc.code}") from exc
+        title = await search_indexed_title(url)
+    resource, _ = await _insert_url_resource(db, user.auth_user_id, url, title)
     return resource
 
 
@@ -211,15 +228,22 @@ async def create_resources_batch(
             candidates.append((line_number, url))
 
     probe_results: dict[int, str | None] = {}
+    titles: dict[int, str | None] = {}
+    unverified: set[int] = set()
 
     async def probe(line_number: int, url: str) -> None:
-        try:
-            async with semaphore:
-                await check_url_available(url)
-        except ProbeFailure as exc:
-            probe_results[line_number] = exc.code
-        else:
-            probe_results[line_number] = None
+        async with semaphore:
+            try:
+                titles[line_number] = await check_url_available(url)
+            except ProbeFailure as exc:
+                if exc.code == "site_challenge":
+                    unverified.add(line_number)
+                    titles[line_number] = await search_indexed_title(url)
+                    probe_results[line_number] = None
+                else:
+                    probe_results[line_number] = exc.code
+            else:
+                probe_results[line_number] = None
 
     await asyncio.gather(*(probe(number, url) for number, url in candidates))
     for line_number, url in candidates:
@@ -232,12 +256,15 @@ async def create_resources_batch(
                 error_code=error_code,
             )
             continue
-        resource, created = await _insert_url_resource(db, user.auth_user_id, url)
+        resource, created = await _insert_url_resource(
+            db, user.auth_user_id, url, titles[line_number]
+        )
         outcomes[line_number] = ResourceBatchItem(
             line_number=line_number,
             submitted_url=url,
             status="created" if created else "already_exists",
             resource=ResourceRead.model_validate(resource),
+            error_code="availability_unverified" if line_number in unverified else None,
         )
     for line_number, outcome in tuple(outcomes.items()):
         if outcome.status == "duplicate_in_batch":
@@ -247,17 +274,60 @@ async def create_resources_batch(
     return ResourceBatchRead(results=[outcomes[number] for number, _ in lines])
 
 
-@private_router.delete("/resources/{resource_id}", status_code=204)
+@router.post("/resources/upload", response_model=ResourceRead, status_code=201)
+async def upload_resource(
+    request: Request,
+    filename: str = Query(min_length=1, max_length=255),
+    owner_id: uuid.UUID = Depends(get_verified_subject),
+) -> ResourceRead:
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > 10 * 1024 * 1024:
+            raise HTTPException(413, "File exceeds the 10 MB limit")
+    content_type = validate_upload(filename, bytes(data))
+    digest = hashlib.sha256(data).hexdigest()
+    async with owner_transaction(owner_id) as db:
+        operation = await reserve_upload(db, owner_id, digest, len(data))
+        operation_id, path = operation.id, operation.storage_path
+    token = request.headers.get("authorization", "")
+    try:
+        await storage_request("POST", path, token, bytes(data), content_type)
+    except HTTPException as upload_error:
+        try:
+            stored = await storage_request("GET", path, token)
+        except HTTPException:
+            raise upload_error from None
+        if (
+            stored is None
+            or hashlib.sha256(stored).hexdigest() != digest
+            or len(stored) != len(data)
+        ):
+            raise upload_error from None
+    async with owner_transaction(owner_id) as db:
+        resource = await finalize_upload(db, owner_id, operation_id, digest, filename)
+        output = ResourceRead.model_validate(resource)
+    return output
+
+
+@router.delete("/resources/{resource_id}", status_code=204)
 async def delete_resource(
     resource_id: uuid.UUID,
-    user: UserProfile = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    request: Request,
+    owner_id: uuid.UUID = Depends(get_verified_subject),
 ) -> None:
-    result = await db.execute(
-        delete(Resource).where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
-    )
-    if not result.rowcount:
-        raise HTTPException(404, "Resource not found")
+    async with owner_transaction(owner_id) as db:
+        operation = await prepare_deletion(db, owner_id, resource_id)
+        operation_id = operation.id if operation else None
+        path = operation.storage_path if operation and operation.status == "pending" else None
+    if path is None:
+        return
+    try:
+        await storage_request("DELETE", path, request.headers.get("authorization", ""))
+    except HTTPException:
+        return
+    async with owner_transaction(owner_id) as db:
+        await complete_deletion(db, owner_id, operation_id)
 
 
 @private_router.get("/resources", response_model=list[ResourceRead])
@@ -287,6 +357,38 @@ async def get_resource(
         select(Resource).where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
     )
     return _not_found(result.scalar_one_or_none(), "Resource")
+
+
+@private_router.post("/resources/{resource_id}/refresh-title", response_model=ResourceRead)
+async def refresh_resource_title(
+    resource_id: uuid.UUID,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Resource:
+    result = await db.execute(
+        select(Resource).where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
+    )
+    resource = _not_found(result.scalar_one_or_none(), "Resource")
+    if resource.kind != "url" or not resource.submitted_url:
+        raise HTTPException(422, "This resource does not have a URL")
+    try:
+        url = _normalize_resource_url(resource.submitted_url)
+        title = await check_url_available(url)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid URL") from exc
+    except ProbeFailure as exc:
+        if exc.code != "site_challenge":
+            raise HTTPException(422, "Unable to retrieve title") from exc
+        title = await search_indexed_title(url)
+    if not title:
+        return resource
+    updated = await db.execute(
+        update(Resource)
+        .where(Resource.id == resource_id, Resource.owner_id == user.auth_user_id)
+        .values(title=title)
+        .returning(Resource)
+    )
+    return _not_found(updated.scalar_one_or_none(), "Resource")
 
 
 @private_router.get("/artifacts", response_model=list[ArtifactRead])
@@ -527,29 +629,34 @@ async def list_conversations(
 
 
 @private_router.post(
-    "/conversations/{conversation_id}/messages", response_model=ChatMessageRead, status_code=201
+    "/conversations/{conversation_id}/messages", response_model=ChatTurnRead
 )
 async def create_user_message(
     conversation_id: uuid.UUID,
     body: ChatMessageCreate,
     user: UserProfile = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> ChatMessage:
-    conversation = await _owned_conversation(db, conversation_id, user.auth_user_id)
-    attached = await db.execute(
-        select(ConversationArtifact.artifact_version_id).where(
-            ConversationArtifact.conversation_id == conversation.id
-        )
+) -> ChatTurnRead:
+    accepted = await accept_question(
+        user.auth_user_id, conversation_id, body.request_id, body.content
     )
-    message = ChatMessage(conversation_id=conversation.id, role="user", content=body.content)
-    db.add(message)
-    await db.flush()
-    # Persist the user turn and its artifact scope. No assistant generation service exists yet.
-    db.add_all(
-        MessageArtifactVersion(message_id=message.id, artifact_version_id=version_id)
-        for version_id in attached.scalars()
-    )
-    return message
+    if accepted.status == "pending":
+        await process_chat_turn(user.auth_user_id, conversation_id, accepted.message_id)
+    return await _chat_turn_read(user.auth_user_id, conversation_id, accepted.message_id)
+
+
+@private_router.post(
+    "/conversations/{conversation_id}/messages/{message_id}/retry",
+    response_model=ChatTurnRead,
+)
+async def retry_chat_message(
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    user: UserProfile = Depends(get_current_user),
+) -> ChatTurnRead:
+    accepted = await retry_question(user.auth_user_id, conversation_id, message_id)
+    if accepted.status == "pending":
+        await process_chat_turn(user.auth_user_id, conversation_id, accepted.message_id)
+    return await _chat_turn_read(user.auth_user_id, conversation_id, accepted.message_id)
 
 
 @private_router.get("/conversations/{conversation_id}", response_model=ConversationRead)
@@ -573,8 +680,77 @@ async def get_conversation(
         id=conversation.id,
         title=conversation.title,
         artifact_version_ids=list(attachment_result.scalars()),
-        messages=[ChatMessageRead.model_validate(message) for message in message_result.scalars()],
+        messages=[
+            await _chat_message_read(db, message) for message in message_result.scalars()
+        ],
     )
+
+
+async def _chat_message_read(db: AsyncSession, message: ChatMessage) -> ChatMessageRead:
+    scope = list(
+        (
+            await db.scalars(
+                select(MessageArtifactVersion.artifact_version_id).where(
+                    MessageArtifactVersion.message_id == message.id
+                )
+            )
+        ).all()
+    )
+    citations = list(
+        (
+            await db.scalars(
+                select(MessageCitation)
+                .where(MessageCitation.message_id == message.id)
+                .order_by(MessageCitation.citation_order)
+            )
+        ).all()
+    )
+    return ChatMessageRead(
+        id=message.id,
+        role=message.role,
+        content=message.content,
+        created_at=message.created_at,
+        status=message.status,
+        failure_code=message.failure_code,
+        retrieval_mode=message.retrieval_mode,
+        attempt=message.attempt,
+        artifact_version_ids=scope,
+        citations=[
+            ChatCitationRead(
+                citation_order=item.citation_order,
+                artifact_version_id=item.artifact_version_id,
+                artifact_title=item.artifact_title,
+                source_version_id=item.resource_version_id,
+                source_title=item.source_title,
+                excerpt=item.quote,
+                locator=item.locator,
+                evidence_id=item.evidence_id,
+            )
+            for item in citations
+        ],
+    )
+
+
+async def _chat_turn_read(
+    owner_id: uuid.UUID, conversation_id: uuid.UUID, message_id: uuid.UUID
+) -> ChatTurnRead:
+    async with owner_transaction(owner_id) as db:
+        question = await db.scalar(
+            select(ChatMessage).where(
+                ChatMessage.id == message_id,
+                ChatMessage.conversation_id == conversation_id,
+                ChatMessage.role == "user",
+            )
+        )
+        if question is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found")
+        answer = await db.scalar(
+            select(ChatMessage).where(ChatMessage.parent_message_id == question.id)
+        )
+        return ChatTurnRead(
+            question=await _chat_message_read(db, question),
+            answer=await _chat_message_read(db, answer) if answer else None,
+        )
 
 
 @private_router.put("/conversations/{conversation_id}/attachments", response_model=ConversationRead)
@@ -584,7 +760,9 @@ async def replace_conversation_attachments(
     user: UserProfile = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ConversationRead:
-    conversation = await _owned_conversation(db, conversation_id, user.auth_user_id)
+    conversation = await _owned_conversation(
+        db, conversation_id, user.auth_user_id, lock_for_update=True
+    )
     ids = set(body.artifact_version_ids)
     if len(ids) != len(body.artifact_version_ids):
         raise HTTPException(422, "Artifact version IDs must be unique")
@@ -625,6 +803,70 @@ async def create_presentation(
     db.add(presentation)
     await db.flush()
     return presentation
+
+
+@private_router.post(
+    "/artifacts/{artifact_id}/versions/{version_id}/document-share", status_code=201
+)
+async def create_document_share(
+    artifact_id: uuid.UUID,
+    version_id: uuid.UUID,
+    response: Response,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(ArtifactVersion)
+        .join(KnowledgeArtifact, KnowledgeArtifact.id == ArtifactVersion.artifact_id)
+        .where(ArtifactVersion.id == version_id, ArtifactVersion.artifact_id == artifact_id,
+               KnowledgeArtifact.owner_id == user.auth_user_id)
+    )
+    version = _not_found(result.scalar_one_or_none(), "Artifact version")
+    try:
+        content = KnowledgeArtifactContent.model_validate(version.content)
+    except ValidationError:
+        raise HTTPException(409, "Artifact version cannot be shared") from None
+    presentation = Presentation(
+        owner_id=user.auth_user_id,
+        artifact_version_id=version_id,
+        snapshot=document_snapshot(build_document(content, str(version_id))),
+    )
+    db.add(presentation)
+    await db.flush()
+    generated = generate_share_token()
+    expires_at = datetime.now(UTC) + timedelta(hours=24)
+    share = PresentationShare(presentation_id=presentation.id, token_hash=generated.token_hash,
+                              expires_at=expires_at)
+    db.add(share)
+    await db.flush()
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"presentation_id": presentation.id, "share_id": share.id,
+            "token": generated.bearer_token, "expires_at": expires_at}
+
+
+@private_router.get("/artifacts/{artifact_id}/versions/{version_id}/document-shares")
+async def list_document_shares(
+    artifact_id: uuid.UUID,
+    version_id: uuid.UUID,
+    response: Response,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(PresentationShare, Presentation)
+        .join(Presentation, Presentation.id == PresentationShare.presentation_id)
+        .join(ArtifactVersion, ArtifactVersion.id == Presentation.artifact_version_id)
+        .join(KnowledgeArtifact, KnowledgeArtifact.id == ArtifactVersion.artifact_id)
+        .where(KnowledgeArtifact.id == artifact_id, ArtifactVersion.id == version_id,
+               KnowledgeArtifact.owner_id == user.auth_user_id,
+               Presentation.owner_id == user.auth_user_id,
+               PresentationShare.revoked_at.is_(None),
+               PresentationShare.expires_at > func.now())
+        .order_by(PresentationShare.created_at.desc())
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return [{"presentation_id": presentation.id, "share_id": share.id,
+             "expires_at": share.expires_at} for share, presentation in result.all()]
 
 
 @private_router.post(
@@ -735,13 +977,18 @@ async def _owned_version(
 
 
 async def _owned_conversation(
-    db: AsyncSession, conversation_id: uuid.UUID, owner_id: uuid.UUID
+    db: AsyncSession,
+    conversation_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    *,
+    lock_for_update: bool = False,
 ) -> Conversation:
-    result = await db.execute(
-        select(Conversation).where(
-            Conversation.id == conversation_id, Conversation.owner_id == owner_id
-        )
+    query = select(Conversation).where(
+        Conversation.id == conversation_id, Conversation.owner_id == owner_id
     )
+    if lock_for_update:
+        query = query.with_for_update()
+    result = await db.execute(query)
     return _not_found(result.scalar_one_or_none(), "Conversation")
 
 

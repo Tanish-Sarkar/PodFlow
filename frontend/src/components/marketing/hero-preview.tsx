@@ -2,7 +2,7 @@
 
 import { useRef, useState, type KeyboardEvent } from "react";
 import { CitationScope, CiteMarker, ClaimText } from "./citations";
-import { ArrowDownIcon, ChatIcon, ExportIcon, LinkNodesIcon, PresentationIcon } from "./icons";
+import { ChatIcon, ExportIcon, LinkNodesIcon } from "./icons";
 import { SAMPLE_QUESTION, sampleArtifact, sampleSources } from "./sample-content";
 import { SourceCard } from "./source-card";
 
@@ -43,7 +43,7 @@ export function HeroPreview() {
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line bg-paper/70 px-4 py-2.5">
           <span className="inline-flex items-center gap-2 text-xs font-medium text-body">
             <span className="rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-semibold tracking-wide text-primary uppercase">
-              Concept preview
+              Interactive sample
             </span>
             Sample research collection
           </span>
@@ -82,63 +82,7 @@ export function HeroPreview() {
           </div>
         </div>
 
-        <CitationScope className="grid gap-3 p-4 @xl:grid-cols-[11.5rem_2.25rem_minmax(0,1fr)] @xl:gap-0">
-          {/* Sources */}
-          <div>
-            <p className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase @xl:hidden">
-              Sources
-            </p>
-            <ol
-              aria-label="Sources in this collection"
-              className="m-0 grid h-full list-none grid-cols-1 gap-3 p-0 @xl:grid-rows-3"
-            >
-              {sampleSources.map((source, index) => (
-                <li key={source.n} className="min-w-0">
-                  <SourceCard
-                    source={source}
-                    flowIndex={index}
-                    clampExcerpt
-                    hideExcerptWhenNarrow
-                    className="h-full"
-                  />
-                </li>
-              ))}
-            </ol>
-          </div>
-
-          {/* Connector: sources -> artifact. Decorative, and always present in the server HTML. */}
-          <div aria-hidden="true" className="relative hidden @xl:block">
-            <svg
-              viewBox="0 0 36 420"
-              preserveAspectRatio="none"
-              className="absolute inset-0 h-full w-full overflow-visible"
-            >
-              <g fill="none" stroke="var(--color-flow)" strokeWidth="1.5" strokeLinecap="round">
-                {[
-                  "M0 70 C20 70 14 210 34 210",
-                  "M0 210 L34 210",
-                  "M0 350 C20 350 14 210 34 210",
-                ].map((d, i) => (
-                  <path
-                    key={d}
-                    className="flow-path"
-                    vectorEffect="non-scaling-stroke"
-                    style={{ "--flow-i": i } as React.CSSProperties}
-                    d={d}
-                  />
-                ))}
-              </g>
-            </svg>
-            <span className="absolute top-1/2 left-[34px] size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary" />
-          </div>
-          <p
-            aria-hidden="true"
-            className="flex items-center justify-center gap-2 text-xs font-medium text-primary @xl:hidden"
-          >
-            <ArrowDownIcon className="size-4" />
-            Sources become one artifact
-          </p>
-
+        <CitationScope className="grid gap-4 p-4 @xl:grid-cols-[minmax(0,1fr)_15rem]">
           {/* Artifact / Ask panels */}
           <div className="flex min-w-0 flex-col rounded-lg border border-line bg-surface shadow-card">
             <div
@@ -184,10 +128,7 @@ export function HeroPreview() {
                 </p>
                 <ul className="m-0 mt-3 flex list-none flex-wrap items-center gap-x-4 gap-y-1.5 p-0 text-xs font-medium text-body">
                   <li className="text-xs font-semibold tracking-wide text-muted uppercase">
-                    Planned uses
-                  </li>
-                  <li className="inline-flex items-center gap-1.5">
-                    <PresentationIcon className="size-4 text-primary" /> Presentation
+                    Take it further
                   </li>
                   <li className="inline-flex items-center gap-1.5">
                     <ChatIcon className="size-4 text-primary" /> Cited chat
@@ -208,7 +149,7 @@ export function HeroPreview() {
               className={`flex-1 flex-col p-4 sm:p-5 ${tab === "ask" ? "tab-panel-enter flex" : ""}`}
             >
               <p className="text-xs font-semibold tracking-wide text-muted uppercase">
-                Planned chat concept
+                Ask with citations
               </p>
               <p className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-xs font-medium text-ink">
                 <LinkNodesIcon className="size-3.5 text-primary" />
@@ -230,16 +171,37 @@ export function HeroPreview() {
                 </p>
               </div>
               <p className="mt-auto border-t border-line pt-3 text-xs text-muted">
-                Intended to keep questions within the selected context and make missing evidence
+                Answers use the selected artifact version to keep the supporting evidence
                 visible.
               </p>
             </div>
           </div>
+          {/* Sources */}
+          <div>
+            <p className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
+              Sources
+            </p>
+            <ol
+              aria-label="Sources in this collection"
+              className="m-0 grid list-none grid-cols-1 gap-3 p-0"
+            >
+              {sampleSources.map((source, index) => (
+                <li key={source.n} className="min-w-0">
+                  <SourceCard
+                    source={source}
+                    flowIndex={index}
+                    clampExcerpt
+                    className="h-full"
+                  />
+                </li>
+              ))}
+            </ol>
+          </div>
+
         </CitationScope>
       </div>
       <figcaption className="mt-3 text-xs leading-relaxed text-muted">
-        Illustrative sample content. PodFlow is in development; this is not a screenshot of a
-        released product.
+        Sample research and excerpts are illustrative.
       </figcaption>
     </figure>
   );

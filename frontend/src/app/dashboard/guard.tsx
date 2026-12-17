@@ -1,88 +1,68 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { readDevSession, clearDevSession, type DevPreviewSession } from "@/lib/dev-session";
+import { getSupabase } from "@/lib/supabase";
+import { isDevEnvironment, readDevSession, clearDevSession, type DevPreviewSession } from "@/lib/dev-session";
 import { DashboardShell } from "@/components/dashboard/shell";
-import { DashboardOverview } from "@/components/dashboard/overview";
-import { createLogger } from "@/lib/logger";
+import type { Session } from "@supabase/supabase-js";
 
-const log = createLogger("DashboardGuard");
+const WorkspaceSession = createContext<{ accessToken: string | null; displayName: string } | null>(null);
 
-// ---------------------------------------------------------------------------
-// Route guard
-//
-// This is a client-side UI guard for the developer preview only.
-// It is NOT real authorization. The backend will enforce authentication and
-// ownership separately. Do not rely on this for any security boundary.
-//
-// Hydration-safe pattern:
-// 1. Both server render and initial browser render output the exact same loading
-//    spinner state.
-// 2. sessionStorage is read only after mounting inside an effect.
-// 3. If a valid developer preview session exists, we update state to render the
-//    dashboard; otherwise, we redirect to /login.
-// ---------------------------------------------------------------------------
-
-function DashboardLoading() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center bg-paper"
-      role="status"
-      aria-live="polite"
-      aria-label="Loading preview session…"
-    >
-      <div
-        className="size-10 animate-spin rounded-full border-4 border-primary/20 border-t-primary"
-        aria-hidden="true"
-      />
-    </div>
-  );
+export function useWorkspaceSession() {
+  const session = useContext(WorkspaceSession);
+  if (!session) throw new Error("Workspace session provider is missing.");
+  return session;
 }
 
-export default function DashboardGuard() {
+export default function DashboardGuard({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const router = useRouter();
-  const [session, setSession] = useState<DevPreviewSession | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-
-  log.debug("DashboardGuard render", { isLoading, hasSession: session !== null });
+  const [account, setAccount] = useState<Session | null>(null);
+  const [preview, setPreview] = useState<DevPreviewSession | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    log.info("DashboardGuard mounted — checking dev session");
-    const existingSession = readDevSession();
-    if (!existingSession) {
-      log.warn("No valid dev session found — redirecting to /login");
-      router.replace("/login");
+    let active = true;
+    const dev = isDevEnvironment() ? readDevSession() : null;
+    let supabase;
+    try { supabase = getSupabase(); } catch {
+      if (dev) {
+        // Restore the browser-only preview when real account settings are unavailable.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setPreview(dev);
+        setLoading(false);
+      } else { router.replace("/login"); }
       return;
     }
-    log.info("Dev session validated, loading dashboard", {
-      displayName: existingSession.displayName,
-      displayEmail: existingSession.displayEmail,
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      setAccount(session);
+      setPreview(session ? null : dev);
+      setLoading(false);
+      if (!session && !dev) router.replace("/login");
     });
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Client mount sync from sessionStorage
-    setSession(existingSession);
-    setIsLoading(false);
+    return () => { active = false; subscription.unsubscribe(); };
   }, [router]);
 
-  function handleSignOut() {
-    log.info("User initiated sign-out from developer preview");
+  async function signOut() {
+    if (account) {
+      const { error } = await getSupabase().auth.signOut();
+      if (error) { window.alert("Sign out failed. Please try again."); return; }
+    }
     clearDevSession();
-    log.info("Dev session cleared, redirecting to /login");
-    router.replace("/login");
+    router.replace("/");
   }
 
-  if (isLoading || !session) {
-    log.debug("DashboardGuard: still loading or no session — showing spinner");
-    return <DashboardLoading />;
-  }
-
-  log.debug("DashboardGuard: session ready, rendering dashboard shell", {
-    displayName: session.displayName,
-  });
-
+  if (loading || (!account && !preview)) return <div className="flex min-h-screen items-center justify-center" role="status">Loading account…</div>;
+  const email = account?.user.email ?? preview?.displayEmail ?? "";
+  const identity = preview ?? { isDev: false as const, displayName: email.split("@")[0] || "User", displayEmail: email };
   return (
-    <DashboardShell session={session} onSignOut={handleSignOut}>
-      <DashboardOverview displayName={session.displayName} />
-    </DashboardShell>
+    <WorkspaceSession.Provider value={{ accessToken: account?.access_token ?? null, displayName: identity.displayName }}>
+      <DashboardShell session={identity} onSignOut={signOut}>{children}</DashboardShell>
+    </WorkspaceSession.Provider>
   );
 }

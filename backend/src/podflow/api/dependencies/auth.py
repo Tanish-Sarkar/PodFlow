@@ -133,6 +133,23 @@ def require_credentials(
     return credentials
 
 
+async def get_verified_subject(
+    credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)],
+    settings: Settings = Depends(get_settings),
+) -> uuid.UUID:
+    """Verify the caller without opening a database transaction."""
+    credentials = require_credentials(credentials)
+    payload = await run_in_threadpool(verify_jwt, credentials.credentials, settings)
+    try:
+        return uuid.UUID(payload["sub"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token payload",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
 async def get_current_user(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)],
     db: AsyncSession = Depends(get_db),
