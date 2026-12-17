@@ -8,7 +8,14 @@ from pydantic import SecretStr
 from podflow.chat.answer import ChatAnswer
 from podflow.chat.embeddings import EmbeddingFailure
 from podflow.chat.evidence import EvidenceCitation, EvidenceClip
-from podflow.chat.turns import TurnInput, process_chat_turn
+from podflow.chat.turns import (
+    MAX_EMBEDDING_SECONDS,
+    MAX_GENERATION_SECONDS,
+    MAX_RETRIEVAL_SECONDS,
+    TURN_LEASE,
+    TurnInput,
+    process_chat_turn,
+)
 
 
 def test_embedding_outage_uses_keyword_fallback_and_saves_answer(monkeypatch):
@@ -124,3 +131,63 @@ def test_missing_embedding_key_uses_keyword_fallback(monkeypatch):
     asyncio.run(process_chat_turn(owner_id, turn.conversation_id, turn.message_id))
 
     assert modes == ["keyword_fallback"]
+
+
+def test_unrelated_keyword_clip_is_not_sent_to_answer_generation(monkeypatch):
+    owner_id = uuid.uuid4()
+    unrelated = EvidenceClip(
+        "water", "version", "Water", "finding", None,
+        "The water is blue and calm.", (),
+    )
+    turn = TurnInput(
+        uuid.uuid4(), uuid.uuid4(), owner_id, "What is the ocean temperature?",
+        (uuid.uuid4(),), ((str(uuid.uuid4()), {}),), (), 1,
+    )
+    saved = {}
+
+    class ProviderMustNotBeCalled:
+        async def generate_chat(self, *_args, **_kwargs):
+            pytest.fail("answer generation must not receive unrelated clips")
+
+    async def claim(*_args):
+        return turn
+
+    async def finish(_turn, answer, retrieval_mode):
+        saved["answer"] = answer
+        saved["retrieval_mode"] = retrieval_mode
+
+    async def fail(*_args):
+        pytest.fail("insufficient evidence is a successful turn result")
+
+    async def is_answered(_turn):
+        return True
+
+    monkeypatch.setattr("podflow.chat.turns._claim_turn", claim)
+    monkeypatch.setattr("podflow.chat.turns._clips", lambda _turn: [unrelated])
+    monkeypatch.setattr("podflow.chat.turns.get_settings", lambda: SimpleNamespace(
+        gemini_api_key=None, gemini_embedding_model_id="gemini-embedding-001",
+        gemini_embedding_dimensions=2, groq_api_key=SecretStr("groq"),
+        knowledge_model_id="openai/gpt-oss-20b", knowledge_generation_timeout_seconds=10,
+    ))
+    monkeypatch.setattr(
+        "podflow.chat.turns.GroqProvider", lambda *_args, **_kwargs: ProviderMustNotBeCalled()
+    )
+    monkeypatch.setattr("podflow.chat.turns._finish_success", finish)
+    monkeypatch.setattr("podflow.chat.turns._finish_failure", fail)
+    monkeypatch.setattr("podflow.chat.turns._is_answered", is_answered)
+
+    asyncio.run(process_chat_turn(owner_id, turn.conversation_id, turn.message_id))
+
+    assert saved["answer"].status == "insufficient"
+    assert saved["answer"].citations == ()
+    assert saved["retrieval_mode"] == "keyword_fallback"
+
+
+def test_turn_lease_covers_bounded_retrieval_and_generation_stages():
+    # Cache fill and query embedding each have a 75s bound, then generation has 75s.
+    attempt_budget = MAX_RETRIEVAL_SECONDS + MAX_GENERATION_SECONDS
+
+    assert MAX_RETRIEVAL_SECONDS == MAX_EMBEDDING_SECONDS * 2 == 150
+    assert attempt_budget == 225
+    assert attempt_budget > 120  # The previous two-minute lease could expire mid-attempt.
+    assert TURN_LEASE.total_seconds() >= attempt_budget + 30

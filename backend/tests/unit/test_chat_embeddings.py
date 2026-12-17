@@ -98,6 +98,57 @@ def test_gemini_embedder_retries_transient_rate_limit_using_retry_info(monkeypat
     assert sleeps == [1.5]
 
 
+def test_gemini_embedder_does_not_retry_408_when_retry_after_exceeds_cap(monkeypatch):
+    calls = []
+    sleeps = []
+
+    def timeout(*_args, **_kwargs):
+        calls.append(True)
+        headers = Message()
+        headers["Retry-After"] = "60"
+        raise urllib.error.HTTPError(
+            "https://example.test", 408, "Timeout", headers, io.BytesIO(b"{}")
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", timeout)
+    monkeypatch.setattr("podflow.chat.embeddings.time.sleep", sleeps.append)
+    embedder = GeminiEmbedder(SecretStr("secret"), dimensions=2)
+
+    with pytest.raises(EmbeddingFailure, match="embedding_timeout"):
+        asyncio.run(embedder.embed_query("question"))
+
+    assert len(calls) == 1
+    assert sleeps == []
+
+
+def test_gemini_embedder_retries_408_using_retry_info(monkeypatch):
+    calls = []
+    sleeps = []
+
+    def timeout_once(_request, timeout):
+        calls.append(True)
+        if len(calls) == 1:
+            body = json.dumps({"error": {"details": [{
+                "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                "retryDelay": "1.5s",
+            }]}}).encode()
+            raise urllib.error.HTTPError(
+                "https://example.test", 408, "Timeout", Message(), io.BytesIO(body)
+            )
+        return io.BytesIO(json.dumps({
+            "embeddings": [{"embedding": {"values": [0.1, 0.2]}}],
+        }).encode())
+
+    monkeypatch.setattr("urllib.request.urlopen", timeout_once)
+    monkeypatch.setattr("podflow.chat.embeddings.time.sleep", sleeps.append)
+    monkeypatch.setattr("podflow.chat.embeddings.random.uniform", lambda _a, _b: 0.0)
+    embedder = GeminiEmbedder(SecretStr("secret"), dimensions=2)
+
+    assert asyncio.run(embedder.embed_query("question")) == [0.1, 0.2]
+    assert len(calls) == 2
+    assert sleeps == [1.5]
+
+
 def test_gemini_embedder_does_not_retry_daily_quota_exhaustion(monkeypatch):
     calls = []
 

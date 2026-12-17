@@ -11,6 +11,11 @@ MAX_CLIPS = 200
 MAX_QUERY_CHARS = 2_000
 DEFAULT_TOP_K = 8
 RRF_K = 60
+STOP_WORDS = frozenset(
+    "a an and are as at be by can could did do does for from had has have how i in "
+    "into is it may might of on or should that the their then there these they this "
+    "those to was were what when where which who why will with would you your".split()
+)
 
 
 class Embedder:
@@ -28,7 +33,11 @@ class RankedClip:
 
 
 def _terms(text: str) -> set[str]:
-    return {term.casefold() for term in TOKEN.findall(text) if len(term) > 1}
+    return {
+        term.casefold()
+        for term in TOKEN.findall(text)
+        if len(term) > 1 and term.casefold() not in STOP_WORDS
+    }
 
 
 def _cosine(left: list[float], right: list[float]) -> float:

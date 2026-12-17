@@ -179,9 +179,6 @@ def _provider_error(exc: urllib.error.HTTPError, body: bytes) -> _ProviderError:
         429: "embedding_rate_limited",
     }
     code = codes.get(exc.code, "embedding_unavailable" if exc.code >= 500 else "embedding_failed")
-    if exc.code == 408:
-        return _ProviderError(code, retryable=True)
-
     payload = {}
     try:
         parsed = json.loads(body)
@@ -223,7 +220,7 @@ def _provider_error(exc: urllib.error.HTTPError, body: bytes) -> _ProviderError:
 
     return _ProviderError(
         code,
-        retryable=exc.code == 429 or exc.code in {500, 502, 503, 504},
+        retryable=exc.code in {408, 429, 500, 502, 503, 504},
         retry_after_seconds=retry_after,
     )
 

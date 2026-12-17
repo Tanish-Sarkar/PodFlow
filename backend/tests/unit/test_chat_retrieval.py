@@ -38,3 +38,9 @@ def test_keyword_fallback_returns_only_clips_with_query_overlap():
 
     assert [item.clip.id for item in result] == ["relevant"]
     assert rank_lexical_clips("ocean chemistry", clips) == []
+
+
+def test_keyword_fallback_ignores_generic_words_in_question():
+    unrelated = clip("water", "The water is blue and calm.")
+
+    assert rank_lexical_clips("What is the ocean temperature?", [unrelated]) == []

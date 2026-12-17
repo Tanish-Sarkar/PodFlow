@@ -34,8 +34,10 @@ from podflow.persistence.db.models.knowledge import (
 from podflow.persistence.db.session import owner_transaction
 from podflow.schemas.knowledge_artifact import KnowledgeArtifactContent
 
-TURN_LEASE = timedelta(minutes=2)
-MAX_ANSWER_SECONDS = 75
+MAX_EMBEDDING_SECONDS = 75
+MAX_RETRIEVAL_SECONDS = MAX_EMBEDDING_SECONDS * 2
+MAX_GENERATION_SECONDS = 75
+TURN_LEASE = timedelta(seconds=MAX_RETRIEVAL_SECONDS + MAX_GENERATION_SECONDS + 30)
 logger = logging.getLogger(__name__)
 
 
@@ -375,10 +377,10 @@ async def process_chat_turn(
                             model=settings.gemini_embedding_model_id,
                             dimensions=settings.gemini_embedding_dimensions,
                         ),
-                        timeout=MAX_ANSWER_SECONDS,
+                        timeout=MAX_EMBEDDING_SECONDS,
                     )
                     query_vector = await asyncio.wait_for(
-                        embedder.embed_query(turn.content), timeout=MAX_ANSWER_SECONDS
+                        embedder.embed_query(turn.content), timeout=MAX_EMBEDDING_SECONDS
                     )
                     ranked = rank_clips(
                         turn.content, clips, query_vector, doc_vectors, top_k=DEFAULT_TOP_K
@@ -402,7 +404,7 @@ async def process_chat_turn(
         )
         answer = await asyncio.wait_for(
             generate_chat_answer(turn.content, evidence, provider, list(turn.history)),
-            timeout=MAX_ANSWER_SECONDS,
+            timeout=MAX_GENERATION_SECONDS,
         )
         await _finish_success(turn, answer, retrieval_mode)
     except EmbeddingFailure as exc:
