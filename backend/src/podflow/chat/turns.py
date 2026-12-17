@@ -430,22 +430,3 @@ async def _is_answered(turn: TurnInput) -> bool:
     async with owner_transaction(turn.owner_id) as db:
         message = await db.scalar(select(ChatMessage).where(ChatMessage.id == turn.message_id))
         return message is not None and message.status == "answered"
-
-
-async def read_turn(owner_id: uuid.UUID, conversation_id: uuid.UUID, message_id: uuid.UUID):
-    from podflow.persistence.db.models.knowledge import ChatMessage
-
-    async with owner_transaction(owner_id) as db:
-        conversation = await db.scalar(
-            select(Conversation).where(
-                Conversation.id == conversation_id, Conversation.owner_id == owner_id
-            )
-        )
-        if conversation is None:
-            raise ChatTurnError(404, "conversation_not_found")
-        return await db.scalar(
-            select(ChatMessage).where(
-                ChatMessage.id == message_id,
-                ChatMessage.conversation_id == conversation_id,
-            )
-        )

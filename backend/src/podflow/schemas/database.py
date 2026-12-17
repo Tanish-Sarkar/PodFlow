@@ -77,11 +77,6 @@ class ResourceUpdate(BaseModel):
         return self
 
 
-class ProcessingRunCreate(BaseModel):
-    status: Literal["queued"] = "queued"
-    model_metadata: dict[str, Any] = Field(default_factory=dict)
-
-
 class ArtifactVersionCreate(BaseModel):
     version_number: int = Field(gt=0)
     content: dict[str, Any]

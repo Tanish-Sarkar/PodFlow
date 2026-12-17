@@ -15,10 +15,7 @@ import {
   CloseIcon,
 } from "./icons";
 import { cn } from "@/lib/utils";
-import { createLogger } from "@/lib/logger";
 import { ThemePreferenceControl } from "@/components/theme-provider";
-
-const log = createLogger("DashboardShell");
 
 // ---------------------------------------------------------------------------
 // Nav items
@@ -54,10 +51,7 @@ function NavLink({
   return (
     <Link
       href={href}
-      onNavigate={() => {
-        log.info("Nav link clicked", { href, label });
-        onClick?.(item);
-      }}
+      onNavigate={() => onClick?.(item)}
       className={cn(
         "workspace-nav-link relative z-10 flex min-h-12 items-center gap-3 rounded-l-full px-3 text-sm font-medium",
         active && "font-semibold",
@@ -276,14 +270,11 @@ export function DashboardShell({
     setMobileOpen(false);
   }
 
-  log.debug("DashboardShell render", { pathname, mobileOpen, displayName: session.displayName });
-
   function closeMobile() {
     setMobileOpen(false);
   }
 
   function openMobile() {
-    log.info("Mobile navigation drawer opened");
     setMobileOpen(true);
   }
 

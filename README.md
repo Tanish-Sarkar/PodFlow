@@ -49,4 +49,4 @@ Before review, run `bun run lint`, `bun run typecheck`, and `bun run build`. For
 
 ## Documentation and agent skills
 
-Start at [the documentation index](docs/README.md), which identifies the source of truth for product vision, current implementation, API/schema planning, and procedures. Reusable engineering instructions are indexed in [skills/README.md](skills/README.md).
+Start at [the documentation index](docs/README.md), which identifies the source of truth for product vision, current implementation, API/schema planning, and procedures. Reusable engineering instructions are indexed in [engineering skills](.agents/skills/README.md).
