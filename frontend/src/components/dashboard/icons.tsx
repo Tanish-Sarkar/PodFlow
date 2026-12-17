@@ -73,16 +73,6 @@ export function ExportIcon(props: IconProps) {
   );
 }
 
-export function IntegrationsIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M9 3.5v4M15 3.5v4" />
-      <path d="M6.5 7.5h11v3.5a5.5 5.5 0 0 1-11 0z" />
-      <path d="M12 16.5v4" />
-    </Icon>
-  );
-}
-
 export function PlusIcon(props: IconProps) {
   return (
     <Icon {...props}>
@@ -105,15 +95,6 @@ export function CheckCircleIcon(props: IconProps) {
     <Icon {...props}>
       <circle cx="12" cy="12" r="9.5" />
       <path d="m8.5 12.5 2.5 2.5 4.5-5" />
-    </Icon>
-  );
-}
-
-export function ClockIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <circle cx="12" cy="12" r="9.5" />
-      <path d="M12 7v5.5l3.5 2" />
     </Icon>
   );
 }
@@ -177,15 +158,6 @@ export function CloseIcon(props: IconProps) {
   return (
     <Icon {...props}>
       <path d="m6 6 12 12M18 6 6 18" />
-    </Icon>
-  );
-}
-
-export function SparklesIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M12 3v2M12 19v2M3 12H1M23 12h-2M5.64 5.64 4.22 4.22M19.78 19.78l-1.42-1.42M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-      <circle cx="12" cy="12" r="4" />
     </Icon>
   );
 }

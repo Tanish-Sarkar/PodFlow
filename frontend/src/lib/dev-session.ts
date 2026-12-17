@@ -26,13 +26,6 @@ export interface DevPreviewSession {
   displayEmail: string;
 }
 
-export const MOCK_DEV_SESSION: DevPreviewSession = {
-  isDev: true,
-  label: "Developer Preview",
-  displayName: "Dev User",
-  displayEmail: "dev@podflow.local",
-};
-
 /** Returns true only when running in a development build. */
 export function isDevEnvironment(): boolean {
   return process.env.NODE_ENV === "development";

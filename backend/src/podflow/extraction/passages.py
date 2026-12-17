@@ -57,7 +57,7 @@ def _paragraph_ranges(text: str) -> list[tuple[int, int]]:
 
 
 def _docx_table_passages(
-    text: str, locators: list[dict[str, Any]], version_id: str
+    text: str, locators: list[dict[str, Any]]
 ) -> tuple[list[tuple[int, int, str, tuple[dict, ...]]], set[int]]:
     by_block: dict[int, list[dict[str, Any]]] = {}
     for locator in locators:
@@ -114,7 +114,7 @@ def group_evidence_passages(
     consumed: set[int] = set()
 
     if any(item.get("kind") == "table_cell" for item in source_locators):
-        tables, consumed = _docx_table_passages(extracted_text, source_locators, version_id)
+        tables, consumed = _docx_table_passages(extracted_text, source_locators)
         units.extend(tables)
 
     for start, end in _paragraph_ranges(extracted_text):
@@ -136,13 +136,9 @@ def group_evidence_passages(
 
     units.sort(key=lambda item: (item[0], item[1]))
     passages = []
-    seen: set[str] = set()
     for index, (_, _, value, locators) in enumerate(units, start=1):
         digest = hashlib.sha256(f"{version_id}:{index}:{value}".encode()).hexdigest()[:12]
         passage_id = f"{version_id}:p{index:04d}:{digest}"
-        if passage_id in seen:
-            continue
-        seen.add(passage_id)
         passages.append(EvidencePassage(passage_id, value, locators))
     return passages
 

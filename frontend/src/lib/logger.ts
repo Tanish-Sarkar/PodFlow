@@ -77,14 +77,12 @@ function emit(entry: LogEntry) {
   const style = LEVEL_STYLES[entry.level];
 
   if (entry.context !== undefined) {
-    // eslint-disable-next-line no-console
     console[entry.level === "debug" ? "debug" : entry.level](
       `%c${prefix} ${entry.message}`,
       style,
       entry.context,
     );
   } else {
-    // eslint-disable-next-line no-console
     console[entry.level === "debug" ? "debug" : entry.level](
       `%c${prefix} ${entry.message}`,
       style,

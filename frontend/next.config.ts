@@ -16,26 +16,6 @@ if (
   );
 }
 
-/** Origin of the optional Web Vitals collector (see src/components/web-vitals.tsx). */
-function vitalsOrigin(): string | null {
-  try {
-    const raw = process.env.NEXT_PUBLIC_VITALS_ENDPOINT;
-    return raw ? new URL(raw).origin : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Origin of the optional early access endpoint configured for the marketing form. */
-function waitlistOrigin(): string | null {
-  try {
-    const raw = process.env.NEXT_PUBLIC_WAITLIST_ENDPOINT;
-    return raw ? new URL(raw).origin : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Content-Security-Policy without nonces (the page is statically prerendered, so a
  * per-request nonce is not available). Next.js's own bootstrap scripts and React's
@@ -47,7 +27,12 @@ function configuredOrigin(value: string | undefined): string | null {
   try { return value ? new URL(value).origin : null; } catch { return null; }
 }
 
-const connectSources = ["'self'", vitalsOrigin(), waitlistOrigin(), configuredOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL), configuredOrigin(process.env.NEXT_PUBLIC_API_URL)].filter(Boolean).join(" ");
+const connectSources = [
+  "'self'",
+  configuredOrigin(process.env.NEXT_PUBLIC_VITALS_ENDPOINT),
+  configuredOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL),
+  configuredOrigin(process.env.NEXT_PUBLIC_API_URL),
+].filter(Boolean).join(" ");
 
 const contentSecurityPolicy = [
   "default-src 'self'",

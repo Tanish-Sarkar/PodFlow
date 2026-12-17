@@ -22,6 +22,32 @@ from podflow.schemas.knowledge_artifact import KnowledgeArtifactContent
 router = APIRouter(prefix="/api/v1/artifacts", tags=["knowledge-exports"])
 
 
+async def _load_export_content(
+    db: AsyncSession,
+    owner_id: uuid.UUID,
+    artifact_id: uuid.UUID,
+    version_id: uuid.UUID,
+    format_name: str,
+) -> tuple[KnowledgeArtifactContent, int]:
+    result = await db.execute(
+        select(ArtifactVersion)
+        .join(KnowledgeArtifact, KnowledgeArtifact.id == ArtifactVersion.artifact_id)
+        .where(
+            ArtifactVersion.id == version_id,
+            ArtifactVersion.artifact_id == artifact_id,
+            KnowledgeArtifact.owner_id == owner_id,
+        )
+    )
+    version = result.scalar_one_or_none()
+    if version is None:
+        raise HTTPException(404, "Artifact version not found")
+    try:
+        content = KnowledgeArtifactContent.model_validate(version.content)
+    except ValidationError:
+        raise HTTPException(409, f"Artifact version cannot be exported as {format_name}") from None
+    return content, version.version_number
+
+
 @router.get("/{artifact_id}/versions/{version_id}/export/pdf")
 async def export_artifact_pdf(
     artifact_id: uuid.UUID,
@@ -29,23 +55,9 @@ async def export_artifact_pdf(
     owner_id: uuid.UUID = Depends(get_verified_subject),
 ) -> Response:
     async with owner_transaction(owner_id) as db:
-        result = await db.execute(
-            select(ArtifactVersion)
-            .join(KnowledgeArtifact, KnowledgeArtifact.id == ArtifactVersion.artifact_id)
-            .where(
-                ArtifactVersion.id == version_id,
-                ArtifactVersion.artifact_id == artifact_id,
-                KnowledgeArtifact.owner_id == owner_id,
-            )
+        content, version_number = await _load_export_content(
+            db, owner_id, artifact_id, version_id, format_name="PDF"
         )
-        version = result.scalar_one_or_none()
-        if version is None:
-            raise HTTPException(404, "Artifact version not found")
-        try:
-            content = KnowledgeArtifactContent.model_validate(version.content)
-        except ValidationError:
-            raise HTTPException(409, "Artifact version cannot be exported as PDF") from None
-        version_number = version.version_number
     try:
         word_bytes = render_docx(build_document(content, str(version_id)))
         pdf_bytes = await convert_docx_to_pdf(word_bytes, get_settings().gotenberg_url)
@@ -67,23 +79,10 @@ async def export_artifact_docx(
     user: UserProfile = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    result = await db.execute(
-        select(ArtifactVersion)
-        .join(KnowledgeArtifact, KnowledgeArtifact.id == ArtifactVersion.artifact_id)
-        .where(
-            ArtifactVersion.id == version_id,
-            ArtifactVersion.artifact_id == artifact_id,
-            KnowledgeArtifact.owner_id == user.auth_user_id,
-        )
+    content, version_number = await _load_export_content(
+        db, user.auth_user_id, artifact_id, version_id, format_name="Word"
     )
-    version = result.scalar_one_or_none()
-    if version is None:
-        raise HTTPException(404, "Artifact version not found")
-    try:
-        content = KnowledgeArtifactContent.model_validate(version.content)
-    except ValidationError:
-        raise HTTPException(409, "Artifact version cannot be exported as Word") from None
-    filename = quote(f"{content.title[:80]}-v{version.version_number}.docx", safe="")
+    filename = quote(f"{content.title[:80]}-v{version_number}.docx", safe="")
     return Response(
         content=render_docx(build_document(content, str(version_id))),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -100,30 +99,17 @@ async def export_artifact_markdown(
     user: UserProfile = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    result = await db.execute(
-        select(ArtifactVersion)
-        .join(KnowledgeArtifact, KnowledgeArtifact.id == ArtifactVersion.artifact_id)
-        .where(
-            ArtifactVersion.id == version_id,
-            ArtifactVersion.artifact_id == artifact_id,
-            KnowledgeArtifact.owner_id == user.auth_user_id,
-        )
+    content, version_number = await _load_export_content(
+        db, user.auth_user_id, artifact_id, version_id, format_name="Markdown"
     )
-    version = result.scalar_one_or_none()
-    if version is None:
-        raise HTTPException(404, "Artifact version not found")
-    try:
-        content = KnowledgeArtifactContent.model_validate(version.content)
-    except ValidationError:
-        raise HTTPException(409, "Artifact version cannot be exported as Markdown") from None
-    filename = f"{content.title[:80]}-v{version.version_number}.md"
+    filename = f"{content.title[:80]}-v{version_number}.md"
     return Response(
         content=render_markdown(content),
         media_type="text/markdown; charset=utf-8",
         headers={
             "Cache-Control": "private, no-store",
             "Content-Disposition": (
-                f'attachment; filename="knowledge-artifact-v{version.version_number}.md"; '
+                f'attachment; filename="knowledge-artifact-v{version_number}.md"; '
                 f"filename*=UTF-8''{quote(filename, safe='')}"
             ),
         },
