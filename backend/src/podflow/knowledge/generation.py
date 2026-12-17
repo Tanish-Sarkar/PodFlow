@@ -23,8 +23,9 @@ unsupported conclusions. If evidence is insufficient, say so in the summary and 
 evidence_assessment to insufficient. Each section, key finding, and relationship must cite one or
 more exact passage IDs from the input. Cite only passages that directly support the complete
 statement. Prefer narrow citations. Keep source disagreements visible instead of resolving them by
-inference. Return the requested versioned JSON schema. Do not output Markdown fences or extra
-keys."""
+inference. Return the requested versioned JSON schema. Include every required field, including
+relationships, open_questions, and limitations. Use an empty array when there are no items.
+Do not output Markdown fences or extra keys."""
 
 
 class GenerationLimitExceeded(ValueError):

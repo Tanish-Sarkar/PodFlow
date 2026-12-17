@@ -296,6 +296,7 @@ async def _publish(
             content=content,
         )
         db.add(version)
+        await db.flush()
         db.add_all([
             ArtifactVersionSource(
                 artifact_version_id=version.id,
