@@ -72,6 +72,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,

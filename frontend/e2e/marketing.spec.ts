@@ -69,29 +69,19 @@ test.describe("keyboard and assistive technology", () => {
     expect(levels.filter((l) => l > 3)).toEqual([]);
   });
 
-  test("use cases are presented as examples rather than customer claims", async ({ page }) => {
+  test("the interactive preview opens the source passage and switches modes by keyboard", async ({ page }) => {
     await page.goto("/");
-    const section = page.locator("#use-cases");
-    await section.scrollIntoViewIfNeeded();
-    await expect(section.getByRole("heading", { level: 3 })).toHaveCount(4);
-    await expect(section).toContainText("not customer stories");
-  });
-
-  test("the artifact concept explains source references", async ({ page }) => {
-    await page.goto("/");
-    const section = page.locator("#artifact");
-    await section.scrollIntoViewIfNeeded();
-    await expect(section.getByRole("heading", { level: 2 })).toContainText("Knowledge Artifact");
-    await expect(section).toContainText("Source reference");
-    await expect(section).toContainText("source linking behavior are still being developed");
-  });
-
-  test("memory clips are described as a planned concept", async ({ page }) => {
-    await page.goto("/");
-    const clips = page.locator("#memory-clips");
-    await clips.scrollIntoViewIfNeeded();
-    await expect(clips.getByText("PLANNED CONCEPT")).toBeVisible();
-    await expect(clips).toContainText("Memory clips are not available yet");
+    const citation = page.getByRole("button", { name: /Open citation 2/ });
+    await citation.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: /Hide citation 2/ })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#sample-source")).toContainText("Decision logs in practice · Paragraph 4");
+    const artifactTab = page.getByRole("tab", { name: "Artifact" });
+    await artifactTab.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Ask" })).toBeFocused();
+    await expect(page.getByRole("tabpanel", { name: "Ask" })).toBeVisible();
+    await expect(page.locator("figcaption")).toContainText("illustrative");
   });
 });
 
@@ -111,69 +101,50 @@ test.describe("mobile menu", () => {
     await expect(toggle).toBeFocused();
 
     await toggle.click();
-    await page.getByRole("link", { name: "Use cases" }).first().click();
+    await page.getByRole("link", { name: "Evidence" }).first().click();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(page).toHaveURL(/#use-cases$/);
+    await expect(page).toHaveURL(/#evidence$/);
   });
 });
 
 test.describe("touch", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("the waitlist does not imply that signup is live", async ({ page }) => {
+  test("visitors can try a citation and start signup from the first mobile screen", async ({ page }) => {
     await page.goto("/");
-    const waitlist = page.locator("#waitlist");
-    await waitlist.scrollIntoViewIfNeeded();
-    await expect(waitlist).toContainText("No email is collected on this page today");
-    await expect(waitlist.getByRole("button", { name: /Join the early access list/ })).toHaveCount(0);
+    const citation = page.getByRole("button", { name: /Open citation 2/ });
+    const rect = await citation.boundingBox();
+    expect(rect && rect.y + rect.height).toBeLessThanOrEqual(844);
+    await citation.tap();
+    await expect(page.locator("#sample-source")).toContainText("Paragraph 4");
+    await page.getByRole("link", { name: "Get started" }).first().tap();
+    await expect(page.getByRole("heading", { name: "Create account" })).toBeVisible();
   });
 });
 
 test.describe("motion preferences", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test("animations run when motion is allowed", async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.goto("/");
-    const name = await page.locator("h1").evaluate((el) => getComputedStyle(el).animationName);
-    expect(name).toBe("rise");
-  });
-
-  test("reduced motion removes entrance animation and transitions, content stays visible", async ({ page }) => {
+  test("reduced motion disables parallax and keeps the workflow readable", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
-    const styles = await page.evaluate(() => {
-      const h1 = document.querySelector("h1")!;
-      const card = document.querySelector(".flow-card")!;
-      const taglineWord = document.querySelector(".tagline-reveal [data-tagline-word]")!;
-      return {
-        h1Animation: getComputedStyle(h1).animationName,
-        cardAnimation: getComputedStyle(card).animationName,
-        cardOpacity: getComputedStyle(card).opacity,
-        taglineTransition: parseFloat(getComputedStyle(taglineWord).transitionDuration),
-        running: document.getAnimations().filter((a) => a.playState === "running").length,
-      };
-    });
-    expect(styles.h1Animation).toBe("none");
-    expect(styles.cardAnimation).toBe("none");
-    expect(styles.cardOpacity).toBe("1");
-    expect(styles.taglineTransition).toBeLessThan(0.001);
-    expect(styles.running).toBe(0);
+    await expect(page.locator("#workflow .journey-panel")).toHaveCount(4);
+    await expect(page.locator(".landscape-plate")).toHaveCSS("transform", "none");
+    await expect(page.locator(".tagline-reveal [data-tagline-word]").first()).toHaveCSS("opacity", "1");
+    await page.getByRole("button", { name: /Open citation 2/ }).click();
+    await expect(page.locator(".evidence-enter")).toHaveCSS("animation-name", "none");
   });
 });
 
 test.describe("server-rendered content", () => {
   test.use({ javaScriptEnabled: false, viewport: { width: 1280, height: 900 } });
 
-  test("the product flow and roadmap are visible without JavaScript", async ({ page }) => {
+  test("the sample and all workflow steps are visible without JavaScript", async ({ page }) => {
     await page.goto("/");
-    await page.waitForTimeout(1500); // let the CSS entrance finish
-    const firstCard = page.locator(".flow-card").first();
-    await expect(firstCard).toBeVisible();
-    expect(await firstCard.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
-
-    await expect(page.locator("#workflow")).toContainText("None of these steps are available in the current prototype");
-    await expect(page.locator("#later")).toContainText("None of these capabilities are available today");
+    await expect(page.locator("#evidence")).toContainText("A short written rationale");
+    await expect(page.locator("#workflow .journey-panel")).toHaveCount(4);
+    await expect(page.locator("#workflow .journey-panel").last()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Get started" }).first()).toHaveAttribute("href", "/login?mode=signup");
   });
 });
 
@@ -187,7 +158,7 @@ test.describe("SEO, metadata and hardening", () => {
     expect(response?.status()).toBe(200);
 
     await expect(page).toHaveTitle(/PodFlow/);
-    await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /cited knowledge/);
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /cited Knowledge Artifact/);
     await expect(page.locator('meta[property="og:image"]')).toHaveCount(1);
     await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute("content", "summary_large_image");
     await expect(page.locator('link[rel="icon"]')).toHaveCount(1);
@@ -204,8 +175,8 @@ test.describe("SEO, metadata and hardening", () => {
 
     // Raw HTML (what a crawler sees) contains the honest product status.
     const html = await (await request.get("/")).text();
-    expect(html).toContain("Memory clips are not available yet");
-    expect(html).toContain("not available today");
+    expect(html).toContain("Sample research and excerpts are illustrative.");
+    expect(html).toContain("Anyone with the share link");
 
     expect(consoleErrors, "console errors (includes CSP violations)").toEqual([]);
   });
@@ -226,7 +197,8 @@ test.describe("SEO, metadata and hardening", () => {
     }
     const robots = await request.get("/robots.txt");
     expect(robots.status()).toBe(200);
-    expect(await robots.text()).toContain("Allow: /");
+    const robotsRules = process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production" ? "Disallow: /" : "Allow: /";
+    expect(await robots.text()).toContain(robotsRules);
   });
 
   test("unknown routes get the branded 404", async ({ page }) => {

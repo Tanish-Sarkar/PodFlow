@@ -12,6 +12,7 @@ import {
   listArtifacts,
   type ArtifactReference,
   type ArtifactStatement,
+  type ArtifactVersion,
   type KnowledgeArtifact,
   type KnowledgeRun,
   type DocumentShare,
@@ -93,6 +94,7 @@ export function ArtifactReadView({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [share, setShare] = useState<DocumentShare | null>(null);
+  const [copyMessage, setCopyMessage] = useState("");
   const [savedShares, setSavedShares] = useState<DocumentShareMetadata[]>([]);
   const [shareLoadError, setShareLoadError] = useState<string | null>(null);
   const savedVersionId = artifact.latest_version?.id;
@@ -141,6 +143,7 @@ export function ArtifactReadView({
     try {
       const created = await createDocumentShare(accessToken, artifact.id, versionId);
       setShare(created);
+      setCopyMessage("");
       setSavedShares((items) => [created, ...items]);
     }
     catch (error) { setExportError(error instanceof Error ? error.message : "Sharing failed."); }
@@ -158,6 +161,16 @@ export function ArtifactReadView({
     finally { setExporting(false); }
   }
 
+  async function copyShareLink() {
+    if (!share) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/shared#${share.token}`);
+      setCopyMessage("Link copied.");
+    } catch {
+      setCopyMessage("Select and copy the link from the field.");
+    }
+  }
+
   return (
     <article className="rounded-xl border border-line bg-surface p-5 [box-shadow:var(--shadow-card)]" aria-labelledby={`artifact-view-${artifact.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
@@ -171,14 +184,27 @@ export function ArtifactReadView({
           <p className="mt-2 text-sm leading-relaxed text-body">{content.summary}</p>
           <p className="mt-2 text-xs text-muted">Evidence assessment: {content.evidence_assessment}</p>
         </div>
-        <div className="flex flex-wrap gap-2"><button type="button" onClick={() => void downloadMarkdown()} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-60">
-          {exporting ? "Preparing Markdown…" : "Export Markdown"}
-        </button>
-        <button type="button" onClick={() => void downloadFile("docx")} disabled={exporting} className="btn btn-secondary text-sm">Export Word</button>
-        <button type="button" onClick={() => void downloadFile("pdf")} disabled={exporting} className="btn btn-secondary text-sm">Export PDF</button>
-        <button type="button" onClick={() => void createShare()} disabled={exporting} className="btn btn-secondary text-sm">Share for 24 hours</button></div>
+        <div className="flex flex-wrap items-start gap-2">
+          <details className="rounded-lg border border-line bg-paper">
+            <summary className="min-h-11 cursor-pointer px-3 py-2.5 text-sm font-medium">Export</summary>
+            <div className="grid gap-1 border-t border-line p-2">
+              <button type="button" onClick={() => void downloadMarkdown()} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-60">Export Markdown</button>
+              <button type="button" onClick={() => void downloadFile("docx")} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-60">Export Word</button>
+              <button type="button" onClick={() => void downloadFile("pdf")} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-60">Export PDF</button>
+            </div>
+          </details>
+          <button type="button" onClick={() => void createShare()} disabled={exporting} className="btn btn-secondary text-sm disabled:opacity-60">Share for 24 hours</button>
+        </div>
       </div>
-      {share && <div className="mt-4 space-y-2 text-sm"><p>Anyone with this link can view this version until {new Date(share.expires_at).toLocaleString()}.</p><input aria-label="Share link" readOnly value={`${window.location.origin}/shared#${share.token}`} className="w-full rounded border border-line p-2" /></div>}
+      {exporting && <p role="status" className="mt-3 text-sm text-muted">Preparing your request…</p>}
+      {share && <div className="mt-4 space-y-2 rounded-xl border border-line bg-paper p-4 text-sm">
+        <p>Anyone with this link can view this version until {new Date(share.expires_at).toLocaleString()}.</p>
+        <div className="flex flex-wrap gap-2">
+          <input aria-label="Share link" readOnly value={`${window.location.origin}/shared#${share.token}`} className="min-w-0 flex-1 basis-48 rounded-lg border border-line bg-surface p-2" />
+          <button type="button" onClick={() => void copyShareLink()} className="btn btn-primary text-sm">Copy link</button>
+        </div>
+        <p role="status" className="text-evidence">{copyMessage}</p>
+      </div>}
       {shareLoadError && <p role="alert" className="mt-2 text-sm text-red-600">{shareLoadError}</p>}
       {savedShares.length > 0 && <div className="mt-4 space-y-2 text-sm"><p>Active share links</p>{savedShares.map((item) => <div key={item.share_id} className="flex flex-wrap items-center gap-2"><span>Expires {new Date(item.expires_at).toLocaleString()}</span><button type="button" onClick={() => void revokeShare(item)} disabled={exporting} className="btn btn-secondary">Revoke link</button></div>)}<p className="text-muted">Links are shown only when created. Create another link if you need a new one.</p></div>}
       {exportError && <p role="alert" className="mt-3 text-sm text-red-600">{exportError}</p>}
@@ -249,12 +275,12 @@ export function KnowledgeArtifactSection({
   accessToken,
   selectedResourceIds,
   onGenerationComplete,
-  onArtifactCountChange,
+  onRecentVersionChange,
 }: {
   accessToken: string | null;
   selectedResourceIds: string[];
   onGenerationComplete: () => void;
-  onArtifactCountChange: (count: number | null) => void;
+  onRecentVersionChange: (version: ArtifactVersion | null) => void;
 }) {
   const [artifacts, setArtifacts] = useState<KnowledgeArtifact[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
@@ -272,15 +298,15 @@ export function KnowledgeArtifactSection({
       const saved = await listArtifacts(accessToken);
       setArtifacts(saved);
       setLoadState("ready");
-      onArtifactCountChange(saved.length);
+      onRecentVersionChange(saved.find((item) => item.latest_version)?.latest_version ?? null);
       return saved;
     } catch (error) {
       setLoadState("error");
       setLoadError(error instanceof Error ? error.message : "Could not load knowledge artifacts.");
-      onArtifactCountChange(null);
+      onRecentVersionChange(null);
       return [];
     }
-  }, [accessToken, onArtifactCountChange]);
+  }, [accessToken, onRecentVersionChange]);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -292,17 +318,17 @@ export function KnowledgeArtifactSection({
         if (!active) return;
         setArtifacts(saved);
         setLoadState("ready");
-        onArtifactCountChange(saved.length);
+        onRecentVersionChange(saved.find((item) => item.latest_version)?.latest_version ?? null);
       } catch (error) {
         if (!active) return;
         setLoadState("error");
         setLoadError(error instanceof Error ? error.message : "Could not load knowledge artifacts.");
-        onArtifactCountChange(null);
+        onRecentVersionChange(null);
       }
     }
     void loadSavedArtifacts();
     return () => { active = false; };
-  }, [accessToken, onArtifactCountChange]);
+  }, [accessToken, onRecentVersionChange]);
 
   async function waitForCompletion(run: KnowledgeRun): Promise<KnowledgeRun> {
     let current = run;
@@ -354,8 +380,8 @@ export function KnowledgeArtifactSection({
     <section aria-labelledby="artifacts-heading">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 id="artifacts-heading" className="text-[15px] font-semibold text-ink">Knowledge artifacts</h2>
-          <p className="mt-1 text-xs text-muted">Select successfully extracted resources above, then create a cited knowledge artifact.</p>
+          <h2 id="artifacts-heading" tabIndex={-1} className="text-base font-semibold text-ink">Knowledge artifacts</h2>
+          <p className="mt-1 text-sm text-muted">Select sources with extracted text to create a research brief with citations.</p>
         </div>
         <button
           type="button"
@@ -364,7 +390,7 @@ export function KnowledgeArtifactSection({
           className="btn btn-primary text-sm disabled:cursor-not-allowed disabled:opacity-50"
         >
           <KnowledgeIcon className="size-4" />
-          {generating ? "Creating Knowledge…" : generationFailure ? "Retry generation" : `Create Knowledge (${selectedResourceIds.length})`}
+          {generating ? "Creating brief…" : generationFailure ? "Retry generation" : "Create research brief"}
         </button>
       </div>
       {!accessToken && <p className="rounded-lg bg-paper p-4 text-sm text-muted">Sign in with an account to create and reopen saved artifacts.</p>}
@@ -376,7 +402,10 @@ export function KnowledgeArtifactSection({
         <button type="button" onClick={() => void reloadArtifacts()} className="btn btn-secondary text-sm">Refresh</button>
       </div>}
       {loadState === "ready" && artifacts.length === 0 && accessToken && (
-        <p className="rounded-lg bg-paper p-4 text-sm text-muted">Your saved knowledge artifacts will appear here.</p>
+        <div className="rounded-xl border border-dashed border-line-strong bg-paper p-5">
+          <p className="font-medium text-ink">Your research briefs will appear here</p>
+          <p className="mt-2 text-sm leading-6 text-muted">Extract a source, select it, and create a brief to keep its findings and references together.</p>
+        </div>
       )}
       {loadState === "ready" && artifacts.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

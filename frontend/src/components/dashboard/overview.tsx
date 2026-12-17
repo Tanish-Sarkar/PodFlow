@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { ResourceExtraction } from "@/components/dashboard/resource-extraction";
 import { KnowledgeArtifactSection } from "@/components/dashboard/knowledge-artifact";
 import { FaFilePdf, FaFileWord, FaMarkdown } from "react-icons/fa";
@@ -20,6 +21,7 @@ import {
   type Resource,
   type ResourceOutcome,
   type ExtractionStatus,
+  type ArtifactVersion,
 } from "@/lib/resources-api";
 import {
   PlusIcon,
@@ -29,6 +31,8 @@ import {
   DocumentIcon,
   MailIcon,
   AlertIcon,
+  ChatIcon,
+  KnowledgeIcon,
 } from "./icons";
 import { cn } from "@/lib/utils";
 
@@ -38,34 +42,47 @@ import { cn } from "@/lib/utils";
 // ---------------------------------------------------------------------------
 // Stats bar
 // ---------------------------------------------------------------------------
-function StatsBar({ name, resourceCount, artifactCount }: {
-  name: string;
+function WorkspaceWelcome({ resourceCount, readyCount, recentVersion, onOpenSources }: {
   resourceCount: number | null;
-  artifactCount: number | null;
+  readyCount: number;
+  recentVersion: ArtifactVersion | null;
+  onOpenSources: () => void;
 }) {
-  const stats = [
-    { label: "Resources", value: resourceCount === null ? "—" : resourceCount },
-    { label: "Artifacts", value: artifactCount === null ? "—" : artifactCount },
-  ];
   return (
-    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <h1 className="text-[1.5rem] font-semibold tracking-tight text-ink">
-          Welcome back, {name.split(" ")[0]} 👋
-        </h1>
-        <p className="mt-0.5 text-[14px] text-muted">
-          Here&apos;s what&apos;s in your knowledge workspace.
+    <header className="workspace-project-header grid min-w-0 gap-4 rounded-2xl border border-line bg-surface p-5 sm:gap-6 sm:p-7 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <div className="min-w-0 self-center">
+        <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">Research workspace</h1>
+        <p className="mt-2 max-w-sm text-sm leading-6 text-body">
+          {resourceCount === 0 ? "Add your first source to start a brief with references you can return to." : "Collect sources, build cited briefs, and ask questions about what you saved."}
         </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <a href="#add-resources-heading" className="btn btn-primary"><PlusIcon className="size-4" /> {resourceCount === 0 ? "Add your first source" : "Add sources"}</a>
+          <Link href="/dashboard/chat" className="btn btn-secondary"><ChatIcon className="size-4" /> Open chat</Link>
+        </div>
       </div>
-      <div className="mt-3 flex items-center gap-5 sm:mt-0">
-        {stats.map(({ label, value }) => (
-          <div key={label} className="text-center sm:text-right">
-            <p className="text-[1.25rem] font-semibold text-ink">{value}</p>
-            <p className="text-[11px] font-medium uppercase tracking-wide text-muted">{label}</p>
-          </div>
-        ))}
-      </div>
-    </div>
+      {(resourceCount !== null || recentVersion) && <div className="min-w-0 rounded-xl border border-line bg-tint p-4 sm:px-5">
+        {resourceCount !== null && (
+          <dl className="grid grid-cols-2 gap-3">
+            <div><dt className="text-xs text-muted">Saved sources</dt><dd className="mt-1 text-xl font-semibold text-ink tabular-nums">{resourceCount}</dd></div>
+            <div><dt className="text-xs text-muted">Ready for a brief</dt><dd className="mt-1 text-xl font-semibold text-evidence tabular-nums">{readyCount}</dd></div>
+          </dl>
+        )}
+        {recentVersion ? (
+          <Link href={`/dashboard/artifacts/${encodeURIComponent(recentVersion.artifact_id)}/versions/${encodeURIComponent(recentVersion.id)}`} className="mt-3 flex min-w-0 items-center gap-3 rounded-lg border border-line bg-surface p-3 text-ink hover:border-primary">
+            <KnowledgeIcon className="size-5 shrink-0 text-evidence" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs text-muted">Continue research</span>
+              <span className="block truncate text-sm font-semibold">{recentVersion.content.title}</span>
+            </span>
+            <span aria-hidden="true" className="text-evidence">↗</span>
+          </Link>
+        ) : (
+          readyCount > 0 && <a href="#saved-sources-toggle" onClick={onOpenSources} className="link-quiet mt-2 inline-flex min-h-9 items-center text-sm font-medium">
+            Choose sources for a brief <span className="ml-2" aria-hidden="true">↓</span>
+          </a>
+        )}
+      </div>}
+    </header>
   );
 }
 
@@ -128,26 +145,27 @@ function ResourceEntryPanel({
   return (
     <section
       aria-labelledby="add-resources-heading"
-      className="rounded-xl border border-line bg-surface p-5 [box-shadow:var(--shadow-card)]"
+      className="rounded-xl border border-line bg-surface p-4 [box-shadow:var(--shadow-card)]"
     >
-      <div className="mb-4 flex items-start justify-between gap-4">
+      <div className="mb-3 flex items-start justify-between gap-4">
         <div>
           <h2
             id="add-resources-heading"
-            className="flex items-center gap-2 text-[15px] font-semibold text-ink"
+            tabIndex={-1}
+            className="flex items-center gap-2 text-lg font-semibold text-ink"
           >
             <PlusIcon className="size-4 text-primary" />
-            Add resources
+            Add sources
           </h2>
-          <p className="mt-0.5 text-[13px] text-muted">
-            {mode === "url" ? "Paste one URL per line. Empty lines are ignored." : "Choose files from your device to register as resources."}
+          <p className="mt-1 text-sm text-muted">
+            {mode === "url" ? "Paste one link per line." : "Choose source files from your device."}
           </p>
         </div>
       </div>
 
-      <div role="group" aria-label="Resource source" className="mb-4 inline-flex rounded-lg border border-line bg-paper p-1">
-        <button type="button" aria-pressed={mode === "url"} onClick={() => setMode("url")} className={cn("rounded-md px-4 py-2 text-sm font-medium", mode === "url" ? "bg-surface text-primary shadow-sm" : "text-muted")}>Links</button>
-        <button type="button" aria-pressed={mode === "file"} onClick={() => setMode("file")} className={cn("rounded-md px-4 py-2 text-sm font-medium", mode === "file" ? "bg-surface text-primary shadow-sm" : "text-muted")}>From device</button>
+      <div role="group" aria-label="Resource source" className="workspace-toggle mb-3" data-mode={mode}>
+        <button type="button" aria-pressed={mode === "url"} onClick={() => setMode("url")}>Links</button>
+        <button type="button" aria-pressed={mode === "file"} onClick={() => setMode("file")}>From device</button>
       </div>
 
       {mode === "url" ? <form onSubmit={handleSubmit} noValidate>
@@ -163,8 +181,8 @@ function ResourceEntryPanel({
               setValue(event.target.value);
               if (inputError) setInputError(null);
             }}
-            rows={4}
-            placeholder={'https://example.com/article\\nhttps://example.com/report.pdf'}
+            rows={3}
+            placeholder={'https://example.com/article\nhttps://example.com/report.pdf'}
             className={cn(
               "w-full resize-none rounded-lg border bg-paper px-3.5 py-3 font-mono text-[13px] text-ink placeholder:font-sans placeholder:text-muted transition-colors duration-150",
               "focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20",
@@ -188,7 +206,7 @@ function ResourceEntryPanel({
         <div className="mt-3 flex items-center justify-between gap-3">
           <p className="text-[12px] text-muted">
             <LinkIcon className="mr-1 inline size-3.5 align-middle" />
-            Registration checks availability and reads the page title when available. It does not extract content.
+            Add links now. Extract their text when you are ready to use them.
           </p>
           <button
             type="submit"
@@ -196,12 +214,12 @@ function ResourceEntryPanel({
             disabled={isSubmitting || isRemoving || authRequired}
             className="btn btn-primary shrink-0 text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSubmitting ? "Registering…" : authRequired ? "Sign-in required" : <><PlusIcon className="size-4" /> Register URLs</>}
+            {isSubmitting ? "Adding…" : authRequired ? "Sign-in required" : <><PlusIcon className="size-4" /> Add links</>}
           </button>
         </div>
       </form> : <div>
         <input ref={fileInputRef} id="resource-files" type="file" multiple accept=".pdf,.doc,.docx,.md,.markdown" disabled={uploadDisabled} className="sr-only" tabIndex={-1} onChange={(event) => { onUpload(event.target.files); event.target.value = ""; }} />
-        <button type="button" disabled={uploadDisabled} onClick={() => fileInputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); if (!uploadDisabled) setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); if (!uploadDisabled) onUpload(event.dataTransfer.files); }} className={cn("flex min-h-40 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60", dragging ? "border-primary bg-primary/5" : "border-line bg-paper hover:border-primary")}>
+        <button type="button" disabled={uploadDisabled} onClick={() => fileInputRef.current?.click()} onDragOver={(event) => { event.preventDefault(); if (!uploadDisabled) setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); if (!uploadDisabled) onUpload(event.dataTransfer.files); }} className={cn("flex min-h-28 w-full flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed px-4 py-3 text-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60", dragging ? "border-primary bg-primary/5" : "border-line bg-paper hover:border-primary")}>
           <PlusIcon className="size-7 text-primary" />
           <span className="text-sm font-semibold text-ink">Add your files here</span>
           <span className="text-xs text-muted">Drag and drop files, or click to browse</span>
@@ -304,12 +322,7 @@ function ResourceList({
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   return (
-    <section aria-labelledby="resources-heading" className="rounded-xl border border-line bg-surface [box-shadow:var(--shadow-card)]">
-      <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-        <h2 id="resources-heading" className="text-[15px] font-semibold text-ink">
-          Registered resources ({state === "ready" ? resources.length : "—"})
-        </h2>
-      </div>
+    <section aria-labelledby="saved-sources-toggle">
 
       {state === "loading" && <div className="space-y-3 p-5" role="status" aria-label="Loading resources">
         {[0, 1, 2].map((item) => <div key={item} className="h-10 animate-pulse rounded-lg bg-paper" />)}
@@ -319,12 +332,21 @@ function ResourceList({
         <p role="alert">{error ?? "Could not load your resources."}</p>
         <button type="button" onClick={onRetry} className="btn btn-secondary shrink-0 text-sm">Retry</button>
       </div>}
-      {state === "ready" && resources.length === 0 && <p className="p-5 text-[13px] text-muted">No resources registered yet. Add URLs above to get started.</p>}
+      {state === "ready" && resources.length === 0 && <div className="workspace-empty m-5 rounded-xl border border-dashed border-line-strong bg-paper p-6">
+        <span className="workspace-card-icon mb-4"><LinkIcon className="size-5" /></span>
+        <p className="font-semibold text-ink">Your sources will appear here</p>
+        <p className="mt-2 max-w-sm text-sm leading-6 text-muted">Add a link or a file, then extract its text to start building a research brief.</p>
+      </div>}
       {removeError && <p role="alert" className="px-5 pt-3 text-[13px] text-red-600">{removeError}</p>}
       {refreshMessage && <p role="status" className="px-5 pt-3 text-[13px] text-muted">{refreshMessage}</p>}
       {state === "ready" && resources.length > 0 && <ul role="list" className="divide-y divide-line">
         {resources.map((resource) => (
-          <li key={resource.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5 transition-colors hover:bg-paper">
+          <li key={resource.id} className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-3 transition-colors hover:bg-paper">
+            <ResourceIcon resource={resource} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-medium text-ink" title={resourceDisplayTitle(resource)}>{resourceDisplayTitle(resource)}</p>
+              {resource.submitted_url && <p className="truncate text-xs text-muted" title={resource.submitted_url}>{resource.submitted_url}</p>}
+            </div>
             {extractionStatuses[resource.id]?.version_id && (
               <label className="flex items-center gap-2 text-xs text-muted">
                 <input
@@ -337,14 +359,9 @@ function ResourceList({
                   aria-label={`Include ${resourceDisplayTitle(resource)} in Knowledge`}
                   className="size-4 accent-primary"
                 />
-                Select
+                <span className="sr-only">Select</span>
               </label>
             )}
-            <ResourceIcon resource={resource} />
-            <div className="min-w-0 flex-1 basis-40">
-              <p className="truncate text-[14px] font-medium text-ink">{resourceDisplayTitle(resource)}</p>
-              {resource.submitted_url && <p className="truncate text-[12px] text-muted">{resource.submitted_url}</p>}
-            </div>
             {(resource.kind === "url" || /\.(md|markdown|docx|pdf)$/i.test(resource.title ?? "")) && accessToken && (
               <ResourceExtraction accessToken={accessToken} resourceId={resource.id} onStatusChange={onExtractionStatusChange} />
             )}
@@ -354,9 +371,8 @@ function ResourceList({
                   "File extraction is not available yet."}
               </p>
             )}
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex w-full flex-wrap items-center justify-between gap-1">
               <time className="text-[11px] text-muted" dateTime={resource.created_at}>{new Date(resource.created_at).toLocaleDateString()}</time>
-              <span className="rounded-full bg-evidence-tint px-2.5 py-0.5 text-[11px] font-semibold text-evidence">Registered</span>
               {resource.kind === "url" && resourceDisplayTitle(resource) === "Title unavailable" && (
                 <button type="button" disabled={refreshingId !== null || removingId !== null || registrationPending} onClick={() => onRefreshTitle(resource.id)} className="btn btn-secondary text-sm disabled:opacity-60" aria-label={`Refresh title for ${resource.submitted_url}`}>
                   {refreshingId === resource.id ? "Checking title…" : "Refresh title"}
@@ -447,16 +463,14 @@ function IntegrationsSection() {
 type ResourceLoadState = "loading" | "ready" | "error" | "auth_required";
 
 export function DashboardOverview({
-  displayName,
   accessToken = null,
 }: {
-  displayName: string;
   accessToken?: string | null;
 }) {
   const [resources, setResources] = useState<Resource[]>([]);
   const [extractionStatuses, setExtractionStatuses] = useState<Record<string, ExtractionStatus>>({});
   const [selectedResourceIds, setSelectedResourceIds] = useState<string[]>([]);
-  const [artifactCount, setArtifactCount] = useState<number | null>(null);
+  const [recentVersion, setRecentVersion] = useState<ArtifactVersion | null>(null);
   const [loadState, setLoadState] = useState<ResourceLoadState>(accessToken ? "loading" : "auth_required");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -480,9 +494,6 @@ export function DashboardOverview({
       : [...current, resourceId]);
   }, []);
 
-  const handleArtifactCountChange = useCallback((count: number | null) => {
-    setArtifactCount(count);
-  }, []);
 
   const loadSavedResources = useCallback(async () => {
     if (!accessToken) {
@@ -614,9 +625,11 @@ export function DashboardOverview({
   }
 
   const visibleLoadState = accessToken ? loadState : "auth_required";
+  const savedSourcesRef = useRef<HTMLDetailsElement>(null);
+  const readyCount = resources.filter((resource) => extractionStatuses[resource.id]?.version_id).length;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+    <div className="mx-auto w-full max-w-7xl space-y-7 px-4 py-5 sm:px-8 sm:py-8 lg:px-10">
       {duplicateNotice && (
         <div role="status" aria-live="polite" className="fixed bottom-4 right-4 z-50 flex max-w-sm items-center gap-3 rounded-lg border border-line bg-surface p-4 text-sm text-ink shadow-lg">
           <span>{duplicateNotice}</span>
@@ -624,12 +637,14 @@ export function DashboardOverview({
         </div>
       )}
       {/* Page header */}
-      <StatsBar
-        name={displayName}
+      <WorkspaceWelcome
         resourceCount={visibleLoadState === "ready" ? resources.length : null}
-        artifactCount={artifactCount}
+        readyCount={visibleLoadState === "ready" ? readyCount : 0}
+        recentVersion={accessToken ? recentVersion : null}
+        onOpenSources={() => { if (savedSourcesRef.current) savedSourcesRef.current.open = true; }}
       />
 
+      <div className="workspace-source-grid">
       {/* Resource entry */}
       <ResourceEntryPanel
         isSubmitting={isSubmitting || uploading}
@@ -643,7 +658,19 @@ export function DashboardOverview({
         onUpload={(files) => void handleUpload(files)}
       />
 
-      {/* Resource list */}
+      <details ref={savedSourcesRef} open className="workspace-sources-sidebar min-w-0 rounded-xl border border-line bg-surface shadow-card">
+      <summary id="saved-sources-toggle" className="workspace-sources-toggle flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2.5 text-sm font-semibold text-ink">
+        <LinkIcon className="size-4 shrink-0 text-evidence" aria-hidden="true" />
+        <span className="flex-1">Saved sources</span>
+        {visibleLoadState === "ready" && <span className="rounded-full bg-tint px-2 text-xs leading-5 text-evidence">{resources.length}</span>}
+      </summary>
+      <div className="workspace-sources-body border-t border-line">
+      {selectedResourceIds.length > 0 && (
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2">
+          <p role="status" className="text-sm text-body">{selectedResourceIds.length} {selectedResourceIds.length === 1 ? "source" : "sources"} selected</p>
+          <a href="#artifacts-heading" className="link-quiet text-sm font-medium">Continue to brief ↓</a>
+        </div>
+      )}
       <ResourceList
         resources={resources}
         accessToken={accessToken}
@@ -662,17 +689,25 @@ export function DashboardOverview({
         onToggleSelection={toggleResourceSelection}
         onExtractionStatusChange={handleExtractionStatusChange}
       />
+      </div>
+      </details>
 
       {/* Knowledge artifacts */}
+      <div className="workspace-card p-4">
       <KnowledgeArtifactSection
         accessToken={accessToken}
         selectedResourceIds={selectedResourceIds}
         onGenerationComplete={() => setSelectedResourceIds([])}
-        onArtifactCountChange={handleArtifactCountChange}
+        onRecentVersionChange={setRecentVersion}
       />
+      </div>
 
       {/* Integrations */}
-      <IntegrationsSection />
+      <details className="rounded-2xl border border-line bg-surface p-4">
+        <summary className="cursor-pointer text-sm text-muted">Integration previews</summary>
+        <div className="mt-4"><IntegrationsSection /></div>
+      </details>
+      </div>
     </div>
   );
 }

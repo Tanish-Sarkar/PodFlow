@@ -1,17 +1,24 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { getSupabase } from "@/lib/supabase";
 import { isDevEnvironment, readDevSession, clearDevSession, type DevPreviewSession } from "@/lib/dev-session";
 import { DashboardShell } from "@/components/dashboard/shell";
-import { DashboardOverview } from "@/components/dashboard/overview";
 import type { Session } from "@supabase/supabase-js";
+
+const WorkspaceSession = createContext<{ accessToken: string | null; displayName: string } | null>(null);
+
+export function useWorkspaceSession() {
+  const session = useContext(WorkspaceSession);
+  if (!session) throw new Error("Workspace session provider is missing.");
+  return session;
+}
 
 export default function DashboardGuard({
   children,
 }: {
-  children?: (session: Session | null, displayName: string) => React.ReactNode;
+  children: React.ReactNode;
 }) {
   const router = useRouter();
   const [account, setAccount] = useState<Session | null>(null);
@@ -53,8 +60,9 @@ export default function DashboardGuard({
   if (loading || (!account && !preview)) return <div className="flex min-h-screen items-center justify-center" role="status">Loading account…</div>;
   const email = account?.user.email ?? preview?.displayEmail ?? "";
   const identity = preview ?? { isDev: false as const, displayName: email.split("@")[0] || "User", displayEmail: email };
-  const content = children
-    ? children(account, identity.displayName)
-    : <DashboardOverview displayName={identity.displayName} accessToken={account?.access_token} />;
-  return <DashboardShell session={identity} onSignOut={signOut}>{content}</DashboardShell>;
+  return (
+    <WorkspaceSession.Provider value={{ accessToken: account?.access_token ?? null, displayName: identity.displayName }}>
+      <DashboardShell session={identity} onSignOut={signOut}>{children}</DashboardShell>
+    </WorkspaceSession.Provider>
+  );
 }

@@ -115,6 +115,14 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   await page.getByLabel("Version for Artifact B").selectOption("version-b1");
   await page.getByRole("button", { name: "Save attachments" }).click();
   await expect(page.getByText(/Attached artifact versions updated/)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const scopeToggle = page.getByRole("button", { name: "Using 2 artifacts" });
+  await expect(page.getByRole("textbox", { name: "Ask about attached artifacts" })).toBeInViewport();
+  await scopeToggle.click();
+  await expect(page.getByLabel("Version for Artifact A")).toHaveValue("version-a1");
+  await scopeToggle.click();
+  await expect(page.getByLabel("Version for Artifact A")).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByLabel("Ask about attached artifacts").fill("Compare the core ideas in A and B");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("Evidence from the attached memory clips.")).toBeVisible();
@@ -147,4 +155,174 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   await page.getByRole("button", { name: "Save attachments" }).click();
   await expect(page.getByText("No artifacts are attached.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+});
+
+test("late turns, retries, loads, and attachment saves stay with their conversation", async ({ page }) => {
+  const user = { id: "test-user", email: "test@example.com", aud: "authenticated", role: "authenticated" };
+  const version = (id: string, artifactId: string, title: string) => ({
+    id, artifact_id: artifactId, version_number: 1, originating_run_id: null,
+    created_at: "2026-01-01T00:00:00Z", content: { title },
+  });
+  const aVersion = version("version-a", "artifact-a", "Artifact A");
+  const bVersion = version("version-b", "artifact-b", "Artifact B");
+  const conversations = {
+    a: { id: "conversation-a", title: "Conversation A", artifact_version_ids: [aVersion.id], messages: [] as Record<string, unknown>[] },
+    b: { id: "conversation-b", title: "Conversation B", artifact_version_ids: [bVersion.id], messages: [] as Record<string, unknown>[] },
+  };
+  let holdNextBLoad = false;
+  const pending = new Map<string, () => void>();
+  const hold = (key: string) => new Promise<void>((resolve) => pending.set(key, resolve));
+  const release = (key: string) => {
+    const resolve = pending.get(key);
+    expect(resolve, `request ${key} was intercepted`).toBeDefined();
+    pending.delete(key);
+    resolve!();
+  };
+  const message = (id: string, role: "user" | "assistant", content: string, status: string | null = null) => ({
+    id, role, content, created_at: "2026-01-01T00:00:00Z", status, failure_code: status === "failed" ? "provider_rate_limited" : null,
+    attempt: 1, retrieval_mode: null, artifact_version_ids: [aVersion.id], citations: role === "assistant" ? [{
+      citation_order: 1, artifact_version_id: aVersion.id, artifact_title: "Artifact A",
+      source_version_id: "source-a", source_title: "Source A", excerpt: "A saved excerpt",
+      locator: { items: [{ kind: "page", page: 2 }] }, evidence_id: "evidence-a",
+    }] : [],
+  });
+  conversations.b.messages.push({ ...message("question-b", "user", "B's saved question"), artifact_version_ids: [bVersion.id] });
+  const question = message("question-a", "user", "Question for A", "answered");
+  const answer = message("answer-a", "assistant", "Answer for A [1]");
+  const failed = message("question-failed", "user", "Retry A", "failed");
+  const retryAnswer = message("answer-retry", "assistant", "Retried answer for A [1]");
+  const headers = {
+    "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+    "access-control-allow-headers": "authorization, content-type",
+  };
+  await page.route("**/auth/v1/token**", (route) => route.fulfill({ json: {
+    access_token: "test-token", refresh_token: "test-refresh", token_type: "bearer", expires_in: 3600, user,
+  } }));
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const method = request.method();
+    if (method === "OPTIONS") return route.fulfill({ status: 204, headers });
+    if (path === "/api/v1/artifacts") return route.fulfill({ headers, json: [
+      { id: "artifact-a", title: "Artifact A", lifecycle_status: "active", latest_version: aVersion },
+      { id: "artifact-b", title: "Artifact B", lifecycle_status: "active", latest_version: bVersion },
+    ] });
+    if (path.endsWith("/artifact-a/versions")) return route.fulfill({ headers, json: [aVersion] });
+    if (path.endsWith("/artifact-b/versions")) return route.fulfill({ headers, json: [bVersion] });
+    if (path === "/api/v1/conversations" && method === "GET") return route.fulfill({ headers, json: [conversations.a, conversations.b] });
+    if (path === "/api/v1/conversations/conversation-a" && method === "GET") {
+      return route.fulfill({ headers, json: { ...conversations.a, messages: [...conversations.a.messages] } });
+    }
+    if (path === "/api/v1/conversations/conversation-b" && method === "GET") {
+      const snapshot = { ...conversations.b, messages: [...conversations.b.messages] };
+      if (holdNextBLoad) {
+        holdNextBLoad = false;
+        await hold("load-b");
+      }
+      return route.fulfill({ headers, json: snapshot });
+    }
+    if (path === "/api/v1/conversations/conversation-a/attachments" && method === "PUT") {
+      await hold("save-a");
+      conversations.a.artifact_version_ids = request.postDataJSON().artifact_version_ids;
+      return route.fulfill({ headers, json: conversations.a });
+    }
+    if (path === "/api/v1/conversations/conversation-a/messages" && method === "POST") {
+      const content = request.postDataJSON().content;
+      if (content === "Question for A") {
+        await hold("send-a");
+        conversations.a.messages.push(question, answer);
+        return route.fulfill({ headers, json: { question, answer } });
+      }
+      if (content === "Retry A") {
+        conversations.a.messages.push(failed);
+        return route.fulfill({ headers, json: { question: failed, answer: null } });
+      }
+      await hold("error-a");
+      return route.fulfill({ status: 500, headers, json: { detail: "A only error" } });
+    }
+    if (path === "/api/v1/conversations/conversation-a/messages/question-failed/retry" && method === "POST") {
+      await hold("retry-a");
+      conversations.a.messages = conversations.a.messages.filter((item) => item.id !== failed.id);
+      conversations.a.messages.push({ ...failed, status: "answered", failure_code: null }, retryAnswer);
+      return route.fulfill({ headers, json: { question: { ...failed, status: "answered", failure_code: null }, answer: retryAnswer } });
+    }
+    return route.fulfill({ status: 404, headers, json: { detail: "not_found" } });
+  });
+
+  await page.goto("/login");
+  await page.getByLabel("Email").fill("test@example.com");
+  await page.getByLabel("Password").fill("test-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.goto("/dashboard/chat");
+  const selector = page.getByLabel("Conversation", { exact: true });
+  await expect(selector).toHaveValue(conversations.a.id);
+  await page.getByLabel("Ask about attached artifacts").fill("Question for A");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => pending.has("send-a")).toBe(true);
+  await selector.selectOption(conversations.b.id);
+  await expect(page.getByLabel("Version for Artifact B")).toHaveValue(bVersion.id);
+  await expect(page.getByText("B's saved question")).toBeVisible();
+  const sent = page.waitForResponse((response) => response.url().endsWith("/conversation-a/messages") && response.request().method() === "POST");
+  release("send-a");
+  await sent;
+  await expect(page.getByText("Answer for A")).toHaveCount(0);
+  await expect(page.getByText("Question for A")).toHaveCount(0);
+  await expect(page.getByText("B's saved question")).toBeVisible();
+  await expect(selector).toHaveValue(conversations.b.id);
+  await expect(page.getByLabel("Version for Artifact B")).toHaveValue(bVersion.id);
+  await selector.selectOption(conversations.a.id);
+  await expect(page.getByText("Answer for A", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open citation 1" }).click();
+  await expect(page.getByRole("region", { name: "Citation 1 details" })).toContainText("A saved excerpt");
+
+  await page.getByLabel("Ask about attached artifacts").fill("Retry A");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText(/Answer failed/)).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect.poll(() => pending.has("retry-a")).toBe(true);
+  await selector.selectOption(conversations.b.id);
+  await expect(page.getByLabel("Version for Artifact B")).toHaveValue(bVersion.id);
+  const retried = page.waitForResponse((response) => response.url().endsWith("/question-failed/retry"));
+  release("retry-a");
+  await retried;
+  await expect(page.getByText("Retried answer for A")).toHaveCount(0);
+  await expect(selector).toHaveValue(conversations.b.id);
+  await selector.selectOption(conversations.a.id);
+  await expect(page.getByText("Retried answer for A")).toBeVisible();
+
+  await page.getByLabel("Ask about attached artifacts").fill("Fail A");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => pending.has("error-a")).toBe(true);
+  await selector.selectOption(conversations.b.id);
+  await expect(page.getByLabel("Version for Artifact B")).toHaveValue(bVersion.id);
+  const errored = page.waitForResponse((response) => response.url().endsWith("/conversation-a/messages") && response.status() === 500);
+  release("error-a");
+  await errored;
+  await expect(page.locator("section[aria-labelledby='chat-title'] [role='alert']")).toHaveCount(0);
+  await expect(selector).toHaveValue(conversations.b.id);
+
+  await selector.selectOption(conversations.a.id);
+  await page.getByLabel("Version for Artifact A").selectOption("");
+  await page.getByRole("button", { name: "Save attachments" }).click();
+  await expect.poll(() => pending.has("save-a")).toBe(true);
+  await selector.selectOption(conversations.b.id);
+  await expect(page.getByLabel("Version for Artifact B")).toHaveValue(bVersion.id);
+  const saved = page.waitForResponse((response) => response.url().endsWith("/conversation-a/attachments"));
+  release("save-a");
+  await saved;
+  await expect(selector).toHaveValue(conversations.b.id);
+  await expect(page.getByLabel("Version for Artifact B")).toHaveValue(bVersion.id);
+  await selector.selectOption(conversations.a.id);
+  await expect(page.getByLabel("Version for Artifact A")).toHaveValue("");
+  holdNextBLoad = true;
+  await selector.selectOption(conversations.b.id);
+  await expect.poll(() => pending.has("load-b")).toBe(true);
+  await selector.selectOption(conversations.a.id);
+  await expect(page.getByText("Answer for A", { exact: true })).toBeVisible();
+  const loaded = page.waitForResponse((response) => response.url().endsWith("/conversation-b") && response.request().method() === "GET");
+  release("load-b");
+  await loaded;
+  await expect(selector).toHaveValue(conversations.a.id);
+  await expect(page.getByLabel("Version for Artifact A")).toHaveValue("");
+  await expect(page.getByText("Answer for A", { exact: true })).toBeVisible();
 });

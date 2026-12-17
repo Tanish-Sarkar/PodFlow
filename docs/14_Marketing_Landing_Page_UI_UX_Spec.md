@@ -1,5 +1,13 @@
 # PodFlow Public Marketing Page — UI/UX and SEO Specification
 
+**Current frontend implementation.** The homepage now leads with an interactive
+sample citation and a full sample research brief, followed by the four-step
+workflow and a short FAQ. **Get started** opens account creation and **Sign in**
+opens the returning-user form. The public homepage uses illustrative research
+and does not collect waitlist emails. See the [frontend README](../frontend/README.md)
+for the current routes, configuration, and verification commands. The sections
+below retain the original prototype design brief.
+
 **Status:** Design direction for the first public web experience  
 **Route:** `/`  
 **Implementation target:** Existing Next.js App Router frontend in `frontend/`, managed with Bun  

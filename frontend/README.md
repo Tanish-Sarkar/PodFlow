@@ -15,19 +15,12 @@ Only `NEXT_PUBLIC_*` values are available to browser code. Do not put Supabase
 service-role keys, database URLs, JWT-signing secrets, OAuth client secrets, or
 model-provider keys in `.env.local`.
 
-### Early access signups
-
-The marketing page displays an unavailable state and collects no addresses until
-`NEXT_PUBLIC_WAITLIST_ENDPOINT` is set. Configure it only after signup and data
-handling details are ready to publish. The endpoint must accept a browser `POST`
-with a JSON body containing `email`, allow requests from the deployed site origin
-with CORS, and return a successful HTTP status when the request is accepted. Its
-origin is added to the production Content Security Policy `connect-src` directive.
-
 ## Public marketing page
 
 `/` is the public marketing page (spec: `docs/14_Marketing_Landing_Page_UI_UX_Spec.md`).
-Its product visuals are static, illustrative previews; there is no backend dependency.
+The homepage opens an illustrative citation and research brief in the browser
+without calling the backend. **Get started** goes directly to account creation,
+and **Sign in** opens the returning-user form.
 
 ### Production configuration
 
@@ -63,7 +56,7 @@ bun run test:e2e                   # runs against `next start`; build first
 ```
 
 `test:e2e` covers horizontal overflow at 375/768/1280px, axe WCAG A/AA, the skip link,
-mobile navigation, honest product-status and waitlist messaging, example use cases,
+mobile navigation, sample citation and preview interaction, account entry,
 `prefers-reduced-motion`, no-JavaScript visibility, metadata/JSON-LD and security
 headers. If Playwright's Chromium is not installed, use an installed browser:
 `$env:PW_CHANNEL="msedge"; bun run test:e2e`.
@@ -76,4 +69,10 @@ In development, select Developer preview sign in on the sign-in page. The email 
 
 Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in `frontend/.env.local`, and `NEXT_PUBLIC_API_URL` to the backend origin. Set backend `SUPABASE_URL` to the same project and `APP_URL` to the frontend origin for CORS. Use only a publishable key in the frontend; keep secret keys on the server. The backend also requires its configured database, migrations, restricted runtime role, and asymmetric Supabase signing keys.
 
-Use Sign in to create an account or log in. If email confirmation is enabled in Supabase, follow the confirmation link before signing in; add the frontend `/login` URL to the Supabase Auth redirect allow list. Sign out ends the Supabase session. The development preview remains available through its separate sign-in option and does not authenticate backend requests.
+Use **Get started** to create an account and **Sign in** to return. Add the
+frontend's absolute `/login` and `/login?mode=reset` URLs to the Supabase Auth
+redirect allow list for each deployment. The first is used for signup
+confirmation, and the second for the **Forgot your password?** flow. Configure
+Supabase Auth email delivery for the environments that send these emails.
+Sign out ends the Supabase session. The development preview remains available
+through its separate sign-in option and does not authenticate backend requests.

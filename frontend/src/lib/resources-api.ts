@@ -64,6 +64,9 @@ export function describeResourceOutcome(outcome: ResourceOutcome): string {
     case "duplicate_in_batch":
       return `Duplicate in this list${outcome.duplicate_of_line ? ` (line ${outcome.duplicate_of_line})` : ""}`;
     case "unavailable":
+      if (outcome.error_code === "certificate_error") {
+        return "The site's security certificate could not be verified; not registered";
+      }
       if (outcome.error_code === "site_challenge") {
         return "Site requires a browser check; not registered";
       }

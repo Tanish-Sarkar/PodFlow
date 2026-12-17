@@ -15,10 +15,10 @@ export type SampleSource = {
 export const sampleSources: readonly SampleSource[] = [
   {
     n: 1,
-    kind: "video",
-    label: "Video",
-    title: "Handoff retrospective: team interview",
-    locator: "12:40",
+    kind: "document",
+    label: "Transcript",
+    title: "Handoff retrospective (PDF)",
+    locator: "Page 4",
     excerpt: "We remembered what we chose, but not why we chose it.",
   },
   {

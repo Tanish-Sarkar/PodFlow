@@ -87,21 +87,25 @@ test("creates, reopens, and exports a cited artifact from two extracted resource
   await expect(page.getByText("Second source")).toBeVisible();
   await page.getByLabel("Include First source in Knowledge").check();
   await page.getByLabel("Include Second source in Knowledge").check();
-  await page.getByRole("button", { name: "Create Knowledge (2)" }).click();
+  await page.getByRole("button", { name: "Create research brief" }).click();
   await expect(page.locator(`#artifact-view-${artifactId}`)).toBeVisible();
   await expect(page.getByText("Page 1 · source version 20000000-0000-4000-8000-000000000001", { exact: true })).toHaveCount(2);
   await page.reload();
   await page.getByRole("button", { name: "Open knowledge artifact" }).click();
   await expect(page.locator(`#artifact-view-${artifactId}`)).toBeVisible();
   const downloadPromise = page.waitForEvent("download");
+  await page.getByText("Export", { exact: true }).click();
   await page.getByRole("button", { name: "Export Markdown" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe("a-grounded-brief.md");
   expect(createCalls).toBe(1);
+  await expect(page.getByRole("link", { name: /Continue research/ }))
+    .toHaveAttribute("href", `/dashboard/artifacts/${artifactId}/versions/${artifactVersionId}`);
 
   await page.getByRole("link", { name: "Open full document" }).click();
   await expect(page).toHaveURL(/\/dashboard\/artifacts\/.+\/versions\/.+/);
   await expect(page.locator(`#artifact-view-${artifactId}`)).toBeVisible();
+  await page.getByText("Export", { exact: true }).click();
   const wordDownloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export Word" }).click();
   expect((await wordDownloadPromise).suggestedFilename()).toBe("knowledge-artifact.docx");

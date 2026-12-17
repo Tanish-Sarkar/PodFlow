@@ -15,6 +15,7 @@ const failureMessages: Record<string, string> = {
   no_readable_text: "No readable text was found.",
   browser_verification_required: "This site requires browser verification.",
   authentication_required: "This page requires sign-in.",
+  certificate_error: "The site's security certificate could not be verified.",
   unsupported_source: "Extraction is not available for this source.",
   storage_unavailable: "The original file could not be read.",
   timeout: "The source took too long to respond.",
@@ -29,8 +30,12 @@ export function ResourceExtraction({ accessToken, resourceId, onStatusChange }: 
   const [version, setVersion] = useState<ExtractedVersion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [statusAttempt, setStatusAttempt] = useState(0);
+  const processing = status?.status === "running" || status?.status === "queued";
+  const pollMode = status === null ? "initial" : processing ? "processing" : null;
 
   useEffect(() => {
+    if (!pollMode) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
@@ -44,12 +49,15 @@ export function ResourceExtraction({ accessToken, resourceId, onStatusChange }: 
           timer = setTimeout(poll, 2000);
         }
       } catch {
-        if (active) setError("Could not load extraction status.");
+        if (!active) return;
+        setError("Could not load extraction status.");
+        if (pollMode === "processing") timer = setTimeout(poll, 2000);
       }
     }
-    void poll();
+    if (pollMode === "processing") timer = setTimeout(poll, 2000);
+    else void poll();
     return () => { active = false; if (timer) clearTimeout(timer); };
-  }, [accessToken, onStatusChange, resourceId]);
+  }, [accessToken, onStatusChange, pollMode, resourceId, statusAttempt]);
 
   async function extract() {
     setPending(true);
@@ -80,24 +88,28 @@ export function ResourceExtraction({ accessToken, resourceId, onStatusChange }: 
     }
   }
 
-  const active = pending || status?.status === "running" || status?.status === "queued";
+  const active = pending || processing;
   return (
-    <div className="w-full space-y-2 text-sm">
-      <p role="status" className="text-muted">
-        {!status ? "Loading extraction status…" : active ? "Extracting…" :
+    <div className="w-full space-y-1.5 text-xs">
+      {(!error || status) && <p role="status" className={status?.status === "succeeded" ? "evidence-enter font-medium text-evidence" : "text-muted"}>
+        {!status ? "Loading extraction status…" : status.status === "queued" ? "Queued for extraction…" : active ? "Extracting…" :
           status.status === "failed" ? (failureMessages[status.failure_code ?? ""] ??
             "Extraction failed. Please try again.") :
             status.status === "interrupted" ? "Extraction was interrupted." :
               status.status === "succeeded" ? "Text extracted." : "Text not extracted yet."}
-      </p>
+      </p>}
       {error && <p role="alert" className="text-red-600">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn btn-secondary text-sm" disabled={!status || active}
+        {!status && error && <button type="button" className="workspace-source-action btn btn-secondary" onClick={() => {
+          setError(null);
+          setStatusAttempt((attempt) => attempt + 1);
+        }}>Retry status check</button>}
+        {status && <button type="button" className="workspace-source-action btn btn-secondary" disabled={active}
           onClick={() => void extract()}>
           {status?.status === "failed" || status?.status === "interrupted" ? "Retry extraction" :
             status?.status === "succeeded" ? "Refresh text" : "Extract text"}
-        </button>
-        {status?.version_id && <button type="button" className="btn btn-secondary text-sm"
+        </button>}
+        {status?.version_id && <button type="button" className="workspace-source-action btn btn-secondary"
           onClick={() => void view()}>View text</button>}
       </div>
       {version && <div className="rounded-lg bg-paper p-4">

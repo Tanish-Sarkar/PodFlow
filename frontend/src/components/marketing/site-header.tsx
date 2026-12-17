@@ -1,18 +1,15 @@
-import Link from "next/link";
 import { MobileNav } from "./mobile-nav";
 import { PodFlowMark } from "./icons";
 
 export const NAV_LINKS = [
   { href: "#workflow", label: "How it works" },
-  { href: "#memory-clips", label: "Memory clips" },
-  { href: "#use-cases", label: "Use cases" },
-  { href: "#questions", label: "FAQ" },
+  { href: "#evidence", label: "Evidence" },
 ] as const;
 
 export function SiteHeader() {
   return (
-    <header className="sticky top-3 z-40 mx-auto w-full max-w-7xl px-4">
-      <div className="relative mx-auto flex h-16 w-full items-center justify-between gap-4 rounded-xl border border-line bg-paper/95 px-4 shadow-card backdrop-blur sm:px-6">
+    <header className="site-nav-frame sticky top-0 z-40 mx-auto w-full max-w-7xl px-4 pt-3">
+      <div className="relative mx-auto flex h-14 w-full items-center justify-between gap-3 rounded-full border border-line bg-paper/95 px-4 shadow-card sm:px-6">
         <a
           href="#top"
           className="inline-flex items-center gap-2.5 rounded-md text-base font-semibold tracking-tight text-ink"
@@ -35,11 +32,8 @@ export function SiteHeader() {
         </nav>
 
         <div className="flex items-center gap-4">
-          <Link href="/login" className="link-quiet text-sm font-medium">
+          <a href="/login" className="btn btn-secondary hidden rounded-full sm:inline-flex">
             Sign in
-          </Link>
-          <a href="#waitlist" className="btn btn-primary hidden sm:inline-flex">
-            Get early access
           </a>
           <MobileNav links={NAV_LINKS} />
         </div>

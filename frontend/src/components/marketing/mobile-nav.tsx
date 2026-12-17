@@ -56,13 +56,8 @@ export function MobileNav({ links }: { links: readonly NavLink[] }) {
           ))}
         </ul>
         <div className="mt-8 flex flex-col gap-4">
-          <a
-            href="#waitlist"
-            onClick={() => setOpen(false)}
-            className="btn btn-primary w-full text-center"
-          >
-            Get early access
-          </a>
+          <a href="/login?mode=signup" onClick={() => setOpen(false)} className="btn btn-primary w-full rounded-full text-center">Get started</a>
+          <a href="/login" onClick={() => setOpen(false)} className="btn btn-secondary w-full rounded-full text-center">Sign in</a>
         </div>
       </nav>
     </div>
