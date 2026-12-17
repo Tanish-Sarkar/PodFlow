@@ -67,6 +67,7 @@ async def _request(url: str):
     host_header = f"[{hostname}]" if ":" in hostname else hostname
     if parts.port:
         host_header += f":{parts.port}"
+    certificate_error = False
     for address in addresses:
         writer = None
         try:
@@ -127,6 +128,9 @@ async def _request(url: str):
                     raise FetchFailure("invalid_response")
         except FetchFailure:
             raise
+        except ssl.SSLCertVerificationError:
+            certificate_error = True
+            continue
         except (OSError, ssl.SSLError):
             continue
         except (h11.RemoteProtocolError, ValueError, UnicodeError) as exc:
@@ -138,7 +142,7 @@ async def _request(url: str):
                     await writer.wait_closed()
                 except OSError:
                     pass
-    raise FetchFailure("connection_error")
+    raise FetchFailure("certificate_error" if certificate_error else "connection_error")
 
 
 async def fetch_html(url: str) -> FetchedHtml:

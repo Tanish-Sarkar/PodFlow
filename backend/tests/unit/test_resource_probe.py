@@ -150,6 +150,21 @@ def test_probe_rejects_private_dns_answers(monkeypatch):
         loop.close()
 
 
+def test_probe_reports_certificate_verification_failure(monkeypatch):
+    import ssl
+
+    async def public_addresses(hostname, port):
+        return ["93.184.216.34"]
+
+    async def connect(*args, **kwargs):
+        raise ssl.SSLCertVerificationError("certificate verification failed")
+
+    monkeypatch.setattr(resource_probe, "_public_addresses", public_addresses)
+    monkeypatch.setattr(resource_probe.asyncio, "open_connection", connect)
+    with pytest.raises(ProbeFailure, match="certificate_error"):
+        asyncio.run(resource_probe.check_url_available("https://example.com/"))
+
+
 @pytest.mark.parametrize("address", ["224.0.0.1", "ff02::1", "::ffff:8.8.8.8"])
 def test_probe_rejects_multicast_and_mapped_addresses(address):
     with pytest.raises(ProbeFailure, match="blocked_address"):

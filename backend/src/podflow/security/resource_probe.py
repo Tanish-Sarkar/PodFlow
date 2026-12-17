@@ -157,6 +157,7 @@ async def _request_once(url: str) -> tuple[int, str | None, str | None]:
     if parts.port:
         host_header += f":{parts.port}"
     last_error = None
+    certificate_error = False
     for address in addresses:
         writer = None
         try:
@@ -227,6 +228,9 @@ async def _request_once(url: str) -> tuple[int, str | None, str | None]:
             return status_code, location, title
         except ProbeFailure:
             raise
+        except ssl.SSLCertVerificationError as exc:
+            certificate_error = True
+            last_error = exc
         except (
             OSError,
             ssl.SSLError,
@@ -242,7 +246,8 @@ async def _request_once(url: str) -> tuple[int, str | None, str | None]:
                     await writer.wait_closed()
                 except OSError:
                     pass
-    raise ProbeFailure("connection_error") from last_error
+    code = "certificate_error" if certificate_error else "connection_error"
+    raise ProbeFailure(code) from last_error
 
 
 async def check_url_available(url: str) -> str | None:
