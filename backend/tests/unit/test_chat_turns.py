@@ -8,6 +8,7 @@ from pydantic import SecretStr
 from podflow.chat.answer import ChatAnswer
 from podflow.chat.embeddings import EmbeddingFailure
 from podflow.chat.evidence import EvidenceCitation, EvidenceClip
+from podflow.chat.flow import Source
 from podflow.chat.turns import (
     MAX_EMBEDDING_SECONDS,
     MAX_GENERATION_SECONDS,
@@ -16,6 +17,7 @@ from podflow.chat.turns import (
     TurnInput,
     process_chat_turn,
 )
+from podflow.security.html_fetch import FetchFailure
 
 
 def test_greeting_responds_without_starting_retrieval(monkeypatch):
@@ -40,6 +42,170 @@ def test_greeting_responds_without_starting_retrieval(monkeypatch):
     assert saved == [
         (ChatAnswer("answered", "Hi! What would you like to know about your sources?", ()), None)
     ]
+
+
+def test_overview_turn_uses_cited_clips_without_embeddings(monkeypatch):
+    turn = TurnInput(
+        uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), "what is there in the resource?",
+        (uuid.uuid4(),), (), (), 1,
+    )
+    citation = EvidenceCitation("version", "Study", "source", "Study", "People cooperate.", ())
+    clip = EvidenceClip(
+        "version:0", "version", "Study", "finding", None, "Cooperation", (citation,)
+    )
+    saved = []
+
+    class Provider:
+        async def generate_chat(self, _system, _prompt, schema):
+            assert "score" not in schema["properties"]
+            return ('{"status":"answered","claims":[{"text":"People cooperate.",'
+                    '"evidence_ids":["E1"]}],"explanation":""}')
+
+    class Judge:
+        async def generate_chat(self, _system, _prompt, schema):
+            assert "score" in schema["properties"]
+            return '{"score": 0.9, "supported": true}'
+
+    async def claim(*_args):
+        return turn
+
+    async def finish(_turn, answer, mode):
+        saved.append((answer, mode))
+
+    async def fail(*_args):
+        pytest.fail("overview should be answered")
+
+    async def embeddings(*_args, **_kwargs):
+        pytest.fail("overview should not need embeddings")
+
+    async def is_answered(_turn):
+        return True
+
+    async def no_sources(*_args):
+        return []
+
+    monkeypatch.setattr("podflow.chat.turns._claim_turn", claim)
+    monkeypatch.setattr("podflow.chat.turns._clips", lambda _: [clip])
+    monkeypatch.setattr("podflow.chat.turns._finish_success", finish)
+    monkeypatch.setattr("podflow.chat.turns._finish_failure", fail)
+    monkeypatch.setattr("podflow.chat.turns._is_answered", is_answered)
+    monkeypatch.setattr("podflow.chat.turns.load_sources", no_sources)
+    monkeypatch.setattr("podflow.chat.turns.get_or_create_clip_embeddings", embeddings)
+    monkeypatch.setattr("podflow.chat.turns.GroqProvider", lambda *_a, **_kw: Provider())
+    monkeypatch.setattr("podflow.chat.turns.LocalJudge", lambda *_a, **_kw: Judge())
+    monkeypatch.setattr("podflow.chat.turns.get_settings", lambda: SimpleNamespace(
+        ai_backend="cloud", groq_api_key=SecretStr("test"), knowledge_model_id="test",
+        knowledge_generation_timeout_seconds=10, gemini_embedding_model_id="test",
+        gemini_embedding_dimensions=2, gemini_api_key=None, chat_evidence_threshold=0.7,
+        chat_judge_backend="lmstudio", chat_judge_port=1234, chat_judge_model_id="phi",
+    ))
+    asyncio.run(process_chat_turn(turn.owner_id, turn.conversation_id, turn.message_id))
+
+    assert len(saved) == 1
+    answer, mode = saved[0]
+    assert answer.content == "People cooperate. [1]"
+    assert answer.citations[0].source_version_id == "source"
+    assert mode is None
+
+
+def test_answer_retries_with_untried_source_when_model_abstains(monkeypatch):
+    turn = TurnInput(
+        uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), "what is there in the resource?",
+        (uuid.uuid4(),), (), (), 1,
+    )
+    source = Source("artifact", "Study", "source", "Study", "a" * 1500 + "b" * 100,
+                    {}, None)
+    calls = []
+    saved = []
+
+    class Judge:
+        max_evidence_clips = 1
+
+        async def generate_chat(self, *_args):
+            return '{"score": 0.9, "supported": true}'
+
+    async def claim(*_args):
+        return turn
+
+    async def sources(*_args):
+        return [source]
+
+    async def generate(_question, evidence, _provider, _history):
+        calls.append(evidence[0].id)
+        return ChatAnswer("insufficient" if len(calls) == 1 else "answered", "result", ())
+
+    async def finish(_turn, answer, _mode):
+        saved.append(answer)
+
+    async def is_answered(_turn):
+        return True
+
+    monkeypatch.setattr("podflow.chat.turns._claim_turn", claim)
+    monkeypatch.setattr("podflow.chat.turns._clips", lambda _: [])
+    monkeypatch.setattr("podflow.chat.turns.load_sources", sources)
+    monkeypatch.setattr("podflow.chat.turns._finish_success", finish)
+    monkeypatch.setattr("podflow.chat.turns._is_answered", is_answered)
+    monkeypatch.setattr("podflow.chat.turns.generate_chat_answer", generate)
+    monkeypatch.setattr("podflow.chat.turns.GroqProvider", lambda *_a, **_kw: Judge())
+    monkeypatch.setattr("podflow.chat.turns.get_settings", lambda: SimpleNamespace(
+        ai_backend="cloud", groq_api_key=SecretStr("test"), knowledge_model_id="test",
+        knowledge_generation_timeout_seconds=10, gemini_embedding_model_id="test",
+        gemini_embedding_dimensions=2, gemini_api_key=None, chat_evidence_threshold=0.7,
+    ))
+
+    asyncio.run(process_chat_turn(turn.owner_id, turn.conversation_id, turn.message_id))
+    assert calls == ["artifact:source:saved:0", "artifact:source:saved:1500"]
+    assert saved[0].status == "answered"
+
+
+def test_saved_browser_check_explains_missing_evidence(monkeypatch):
+    turn = TurnInput(
+        uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), "what is there in the resource?",
+        (uuid.uuid4(),), (), (), 1,
+    )
+    source = Source(
+        "artifact", "Study", "source", "Study",
+        "A quick browser check, then you're on your way. "
+        "This is a measure against bots and malicious requests. "
+        "Your browser is given a calculation task.", {}, "https://example.test/",
+    )
+    fragment = EvidenceCitation("artifact", "Study", "source", "Study", "calculation task", ())
+    contaminated = EvidenceClip(
+        "artifact:0", "artifact", "Study", "finding", None, "Browser check.", (fragment,)
+    )
+    saved = []
+
+    async def claim(*_args):
+        return turn
+
+    async def sources(*_args):
+        return [source]
+
+    async def blocked(_url):
+        raise FetchFailure("browser_verification_required")
+
+    async def finish(_turn, answer, _mode):
+        saved.append(answer)
+
+    async def is_answered(_turn):
+        return True
+
+    monkeypatch.setattr("podflow.chat.turns._claim_turn", claim)
+    monkeypatch.setattr("podflow.chat.turns._clips", lambda _: [contaminated])
+    monkeypatch.setattr("podflow.chat.turns.load_sources", sources)
+    monkeypatch.setattr("podflow.chat.flow.fetch_source_html", blocked)
+    monkeypatch.setattr("podflow.chat.turns._finish_success", finish)
+    monkeypatch.setattr("podflow.chat.turns._is_answered", is_answered)
+    monkeypatch.setattr("podflow.chat.turns.GroqProvider", lambda *_a, **_kw: object())
+    monkeypatch.setattr("podflow.chat.turns.get_settings", lambda: SimpleNamespace(
+        ai_backend="cloud", groq_api_key=SecretStr("test"), knowledge_model_id="test",
+        knowledge_generation_timeout_seconds=10, gemini_embedding_model_id="test",
+        gemini_embedding_dimensions=2, gemini_api_key=None, chat_evidence_threshold=0.7,
+    ))
+    asyncio.run(process_chat_turn(turn.owner_id, turn.conversation_id, turn.message_id))
+    assert saved[0].status == "insufficient"
+    assert "browser verification page" in saved[0].content
+    assert not saved[0].citations
 
 
 @pytest.mark.parametrize("backend", ["cloud", "ollama"])

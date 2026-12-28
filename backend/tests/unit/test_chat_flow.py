@@ -106,6 +106,16 @@ def test_saved_pdf_fallback_has_exact_excerpt_and_page():
     assert citation.locators[0]["page"] == 3
 
 
+def test_saved_browser_check_is_not_treated_as_source_evidence():
+    from podflow.chat.flow import source_clips
+
+    text = ("A quick browser check, then you’re on your way. "
+            "This is a measure against bots and malicious requests. "
+            "Your browser is given a calculation task.")
+    source = Source("artifact", "Artifact", "source", "Study", text, {}, "https://example.com")
+    assert source_clips(source) == []
+
+
 def test_live_fallback_is_labelled(monkeypatch):
     async def fetch(url):
         assert url == "https://example.org"
@@ -127,6 +137,55 @@ def test_live_fallback_is_labelled(monkeypatch):
 def test_insufficient_stops_without_answer():
     result, _ = run([[]], [])
     assert not result["supported"] and result["fallback"] == "insufficient"
+
+
+def test_overview_fallback_uses_saved_source_without_matching_question_terms():
+    source = Source("artifact", "Artifact", "source", "Study", "Evidence about behavior.", {}, None)
+
+    async def search(_query):
+        return []
+
+    async def sources():
+        return [source]
+
+    result = asyncio.run(run_retrieval(
+        "what is there in the resource?", 0.7, Provider([0.9]), search, sources,
+    ))
+    assert result["supported"]
+    assert result["fallback"] == "saved_source"
+    assert result["evidence"][0].citations[0].excerpt == source.text
+
+
+def test_overview_without_citable_evidence_remains_insufficient():
+    async def search(_query):
+        return []
+
+    async def sources():
+        return []
+
+    result = asyncio.run(run_retrieval(
+        "what is there in the resource?", 0.7, Provider([]), search, sources,
+    ))
+    assert not result["supported"]
+    assert result["fallback"] == "insufficient"
+
+
+def test_source_retry_excludes_previously_used_passages():
+    source = Source("artifact", "Artifact", "source", "Study", "a" * 1500 + "b" * 100,
+                    {}, None)
+
+    async def search(_query):
+        raise AssertionError("retry must start with sources")
+
+    async def sources():
+        return [source]
+
+    result = asyncio.run(run_retrieval(
+        "what is there in the resource?", 0.7, Provider([0.9]), search, sources,
+        start_at_sources=True, exclude_ids=frozenset({"artifact:source:saved:0"}),
+    ))
+    assert result["supported"]
+    assert result["evidence"][0].id == "artifact:source:saved:1500"
 
 
 def test_scope_and_owner_are_applied_to_source_query(monkeypatch):

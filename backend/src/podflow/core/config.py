@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     knowledge_model_id: str = Field(default="openai/gpt-oss-20b", min_length=1, max_length=200)
     knowledge_generation_timeout_seconds: int = Field(default=50, ge=10, le=120)
     chat_evidence_threshold: float = Field(default=0.7, ge=0, le=1)
+    chat_judge_backend: Literal["same", "lmstudio"] = "same"
+    chat_judge_model_id: str = Field(default="podflow-phi-judge", min_length=1, max_length=200)
+    chat_judge_port: int = Field(default=1234, ge=1, le=65535)
     gotenberg_url: str = "http://127.0.0.1:3101"
     searxng_url: str | None = None
     searxng_username: str | None = None
