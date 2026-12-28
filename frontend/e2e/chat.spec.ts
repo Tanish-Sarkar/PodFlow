@@ -18,10 +18,13 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
     }));
   }
   const conversationId = "conversation-1";
+  let conversationTitle = "Artifact chat";
   let attached: string[] = [];
   let messages: Array<Record<string, unknown>> = [];
   let questionNumber = 0;
   let failOnce = true;
+  let releaseFirstAnswer: () => void = () => {};
+  const firstAnswerGate = new Promise<void>((resolve) => { releaseFirstAnswer = resolve; });
   const responseForScope = (scope: string[], id: string, retrievalMode: "hybrid" | "keyword_fallback" = "hybrid") => ({
     id, role: "assistant", content: `Evidence from the attached memory clips. ${scope.map((_, index) => `[${index + 1}]`).join("")}`,
     created_at: "2026-01-01T00:00:00Z", status: null, failure_code: null, attempt: 0,
@@ -39,7 +42,7 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
     })),
   });
   const conversation = () => ({
-    id: conversationId, title: "Artifact chat", artifact_version_ids: [...attached], messages: [...messages],
+    id: conversationId, title: conversationTitle, artifact_version_ids: [...attached], messages: [...messages],
   });
 
   await page.route("**/auth/v1/token**", (route) => route.fulfill({ json: {
@@ -71,6 +74,9 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
     } else if (pathname === `/api/v1/conversations/${conversationId}/attachments` && request.method() === "PUT") {
       attached = request.postDataJSON().artifact_version_ids;
       await route.fulfill({ headers, json: conversation() });
+    } else if (pathname === `/api/v1/conversations/${conversationId}/title` && request.method() === "PUT") {
+      conversationTitle = request.postDataJSON().title;
+      await route.fulfill({ headers, json: conversation() });
     } else if (pathname === `/api/v1/conversations/${conversationId}` && request.method() === "GET") {
       await route.fulfill({ headers, json: conversation() });
     } else if (pathname === `/api/v1/conversations/${conversationId}/messages` && request.method() === "POST") {
@@ -87,6 +93,7 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
         ? responseForScope([...attached], `answer-${questionNumber}`, questionNumber === 2 ? "keyword_fallback" : "hybrid")
         : null;
       messages = [...messages, question, ...(answer ? [answer] : [])];
+      if (questionNumber === 1) await firstAnswerGate;
       await route.fulfill({ headers, json: { question, answer } });
     } else if (pathname.endsWith("/messages/question-3/retry") && request.method() === "POST") {
       failOnce = false;
@@ -110,6 +117,11 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto("/dashboard/chat");
   await expect(page.getByRole("heading", { name: "Artifact chat" })).toBeVisible();
+  await page.getByRole("button", { name: "Rename chat" }).click();
+  await page.getByLabel("Chat name").fill("RL research");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Rename chat" })).toBeVisible();
+  await expect(page.getByText("RL research", { exact: true })).toBeVisible();
 
   await page.getByLabel("Version for Artifact A").selectOption("version-a1");
   await page.getByLabel("Version for Artifact B").selectOption("version-b1");
@@ -125,7 +137,16 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByLabel("Ask about attached artifacts").fill("Compare the core ideas in A and B");
   await page.getByRole("button", { name: "Send" }).click();
+  try {
+    await expect(page.getByText("Compare the core ideas in A and B", { exact: true })).toBeVisible();
+    await expect(page.getByRole("status", { name: "PodFlow is thinking" })).toBeVisible();
+    await expect(page.getByText("Evidence from the attached memory clips.")).toHaveCount(0);
+  } finally {
+    releaseFirstAnswer();
+  }
   await expect(page.getByText("Evidence from the attached memory clips.")).toBeVisible();
+  await expect(page.getByRole("status", { name: "PodFlow is thinking" })).toHaveCount(0);
+  await expect(page.getByText("Compare the core ideas in A and B", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "Open citation 1" }).click();
   await expect(page.getByText("Saved excerpt for version-a1")).toBeVisible();
   await page.getByRole("button", { name: "Open citation 2" }).click();

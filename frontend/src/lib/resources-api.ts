@@ -304,6 +304,10 @@ export function listArtifacts(accessToken: string, fetcher?: Fetcher): Promise<K
   return request<KnowledgeArtifact[]>("/artifacts?limit=100", accessToken, {}, fetcher);
 }
 
+export function deleteArtifact(accessToken: string, artifactId: string): Promise<void> {
+  return request(`/artifacts/${encodeURIComponent(artifactId)}`, accessToken, { method: "DELETE" });
+}
+
 export function getArtifactVersion(accessToken: string, artifactId: string, versionId: string): Promise<ArtifactVersion> {
   return request(`/artifacts/${encodeURIComponent(artifactId)}/versions/${encodeURIComponent(versionId)}`, accessToken);
 }
@@ -318,6 +322,12 @@ export function listArtifactVersions(
 
 export function listChatConversations(accessToken: string): Promise<ChatConversation[]> {
   return request("/conversations?limit=100", accessToken);
+}
+
+export function renameChatConversation(accessToken: string, id: string, title: string): Promise<ChatConversation> {
+  return request(`/conversations/${encodeURIComponent(id)}/title`, accessToken, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }),
+  });
 }
 
 export function createChatConversation(

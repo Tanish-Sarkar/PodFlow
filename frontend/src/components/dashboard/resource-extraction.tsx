@@ -13,6 +13,7 @@ const failureMessages: Record<string, string> = {
   no_text_layer: "No text layer was found. This PDF may need OCR.",
   encrypted_pdf: "This PDF is encrypted and cannot be extracted.",
   no_readable_text: "No readable text was found.",
+  space_embed_unavailable: "The Hugging Face Space did not provide its public page. Try its direct hf.space URL.",
   browser_verification_required: "This site requires browser verification.",
   authentication_required: "This page requires sign-in.",
   certificate_error: "The site's security certificate could not be verified.",

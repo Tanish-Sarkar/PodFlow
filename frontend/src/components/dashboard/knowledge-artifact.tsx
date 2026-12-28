@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   createKnowledgeRun,
+  deleteArtifact,
   createDocumentShare,
   listDocumentShares,
   revokeDocumentShare,
@@ -22,6 +23,8 @@ import { KnowledgeIcon } from "./icons";
 
 const GENERATION_FAILURES: Record<string, string> = {
   invalid_model_output: "The model returned an invalid artifact. Retry generation.",
+  ollama_model_missing: "The configured Ollama model is missing. Check the models in Ollama.",
+  ollama_output_limit: "The local model ran out of space for its answer. Try fewer or shorter sources.",
   provider_not_configured: "Knowledge generation is not configured yet.",
   provider_auth_failed: "Knowledge generation could not authenticate with its provider.",
   provider_access_denied: "The configured model is unavailable for this provider account.",
@@ -31,7 +34,7 @@ const GENERATION_FAILURES: Record<string, string> = {
   provider_invalid_request: "The model rejected this request. Retry or reduce the selection.",
   provider_failed: "Knowledge generation failed at the model provider. Retry this request.",
   provider_invalid_response: "The model returned an invalid response. Retry generation.",
-  generation_timeout: "Generation took too long. Retry this request.",
+  generation_timeout: "Generation took too long. Try a shorter set of sources.",
   generation_failed: "PodFlow could not finish this artifact. Retry generation.",
   output_size_limit: "The generated artifact exceeded the save limit. Retry with fewer sources.",
   source_version_not_found: "A saved source version is no longer available. Refresh the page.",
@@ -289,6 +292,8 @@ export function KnowledgeArtifactSection({
   const [generationFailure, setGenerationFailure] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const reloadArtifacts = useCallback(async () => {
     if (!accessToken) return [];
@@ -376,6 +381,22 @@ export function KnowledgeArtifactSection({
 
   const activeArtifact = artifacts.find((artifact) => artifact.id === activeArtifactId) ?? null;
 
+  async function removeArtifact(artifact: KnowledgeArtifact) {
+    if (!accessToken || deletingId) return;
+    if (!window.confirm(`Delete "${artifact.title}"? Its versions, share links and chat citations will also be deleted.`)) return;
+    setDeletingId(artifact.id);
+    setDeleteError(null);
+    try {
+      await deleteArtifact(accessToken, artifact.id);
+      setActiveArtifactId((current) => current === artifact.id ? null : current);
+      await reloadArtifacts();
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Could not delete this artifact.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   return (
     <section aria-labelledby="artifacts-heading">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -396,6 +417,7 @@ export function KnowledgeArtifactSection({
       {!accessToken && <p className="rounded-lg bg-paper p-4 text-sm text-muted">Sign in with an account to create and reopen saved artifacts.</p>}
       {progress && <p role="status" className="mb-3 text-sm text-muted">{progress}</p>}
       {generationFailure && <p role="alert" className="mb-3 text-sm text-red-600">{generationFailure}</p>}
+      {deleteError && <p role="alert" className="mb-3 text-sm text-red-600">{deleteError}</p>}
       {accessToken && loadState === "loading" && <p role="status" className="text-sm text-muted">Loading saved artifacts…</p>}
       {loadState === "error" && <div className="mb-3 flex items-center justify-between gap-3 text-sm text-red-600">
         <p role="alert">{loadError}</p>
@@ -423,6 +445,9 @@ export function KnowledgeArtifactSection({
                 Open knowledge artifact
               </button>
               {artifact.latest_version && <a href={`/dashboard/artifacts/${encodeURIComponent(artifact.id)}/versions/${encodeURIComponent(artifact.latest_version.id)}`} className="mt-3 text-center text-sm text-primary underline">Open full document</a>}
+              <button type="button" disabled={deletingId !== null} onClick={() => void removeArtifact(artifact)} className="mt-3 text-sm text-red-700 underline disabled:opacity-50" aria-label={`Delete ${artifact.title}`}>
+                {deletingId === artifact.id ? "Deleting…" : "Delete"}
+              </button>
             </article>
           ))}
         </div>
