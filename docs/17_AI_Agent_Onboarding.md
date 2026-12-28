@@ -42,7 +42,7 @@ Historical planning snapshots are available in Git history. Do not treat propose
 
 ## Current local commands
 
-From `backend/`: `uv sync --all-extras --locked`, `uv run ruff check .`, `uv run pytest`, `uv run alembic -c alembic.ini heads`, and `uv run uvicorn podflow.api.app:create_app --factory --reload`.
+From `backend/`: `uv sync --all-extras --locked`, `uv run ruff check .`, `uv run pytest`, `uv run alembic -c alembic.ini heads`, and `uv run uvicorn podflow.api.app:create_app --factory --reload --loop podflow.api.server:loop_factory`.
 
 From `frontend/`: `bun install --frozen-lockfile`, `bun run lint`, `bun run typecheck`, `bun run build`, then `bun run test:e2e`. Playwright's Edge alternative is `$env:PW_CHANNEL="msedge"; bun run test:e2e` on Windows. Production build should set `NEXT_PUBLIC_SITE_URL` to the canonical origin.
 
