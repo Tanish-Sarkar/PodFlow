@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, Response, status
+from contextlib import asynccontextmanager
+
+from fastapi import APIRouter, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from podflow.core.event_log import failure
 from podflow.persistence.db.session import get_db
@@ -22,13 +23,14 @@ def health_live() -> HealthResponse:
 
 
 @router.get("/ready", response_model=HealthResponse)
-async def health_ready(response: Response, db: AsyncSession = Depends(get_db)) -> HealthResponse:
+async def health_ready(response: Response) -> HealthResponse:
     """
     Readiness probe. Indicates if the application is ready to handle requests.
     Checks database connectivity.
     """
     try:
-        await db.execute(text("SELECT 1"))
+        async with asynccontextmanager(get_db)() as db:
+            await db.execute(text("SELECT 1"))
         return HealthResponse(status="ok")
     except Exception as exc:
         failure("health.database.unavailable", exc)
