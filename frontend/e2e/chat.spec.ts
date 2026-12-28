@@ -19,6 +19,7 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   }
   const conversationId = "conversation-1";
   let conversationTitle = "Artifact chat";
+  let conversationDeleted = false;
   let attached: string[] = [];
   let messages: Array<Record<string, unknown>> = [];
   let questionNumber = 0;
@@ -54,7 +55,7 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
     const pathname = url.pathname;
     const headers = {
       "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
+      "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
       "access-control-allow-headers": "authorization, content-type",
     };
     if (request.method() === "OPTIONS") {
@@ -70,7 +71,10 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
       const artifact = definitions.find((item) => pathname.includes(item.id));
       await route.fulfill({ headers, json: artifact?.versions.map((id) => versions.get(id)) ?? [] });
     } else if (pathname === "/api/v1/conversations" && request.method() === "GET") {
-      await route.fulfill({ headers, json: [{ ...conversation(), messages: [] }] });
+      await route.fulfill({ headers, json: conversationDeleted ? [] : [{ ...conversation(), messages: [] }] });
+    } else if (pathname === `/api/v1/conversations/${conversationId}` && request.method() === "DELETE") {
+      conversationDeleted = true;
+      await route.fulfill({ status: 204, headers });
     } else if (pathname === `/api/v1/conversations/${conversationId}/attachments` && request.method() === "PUT") {
       attached = request.postDataJSON().artifact_version_ids;
       await route.fulfill({ headers, json: conversation() });
@@ -117,11 +121,23 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.goto("/dashboard/chat");
   await expect(page.getByRole("heading", { name: "Artifact chat" })).toBeVisible();
-  await page.getByRole("button", { name: "Rename chat" }).click();
-  await page.getByLabel("Chat name").fill("RL research");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Rename chat" })).toBeVisible();
-  await expect(page.getByText("RL research", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  const newChatDialog = page.getByRole("dialog", { name: "Name this chat" });
+  await expect(newChatDialog.getByLabel("Chat name")).toHaveValue("New chat");
+  await newChatDialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(newChatDialog).toBeHidden();
+  const renameButton = page.getByRole("button", { name: "Rename chat" });
+  await renameButton.click();
+  const renameDialog = page.getByRole("dialog", { name: "Rename chat" });
+  await expect(renameDialog.getByLabel("Chat name")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(renameDialog).toBeHidden();
+  await expect(renameButton).toBeFocused();
+  await renameButton.click();
+  await renameDialog.getByLabel("Chat name").fill("RL research");
+  await renameDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(renameDialog).toBeHidden();
+  await expect(page.getByLabel("Conversation", { exact: true }).locator("option:checked")).toHaveText("RL research");
 
   await page.getByLabel("Version for Artifact A").selectOption("version-a1");
   await page.getByLabel("Version for Artifact B").selectOption("version-b1");
@@ -176,6 +192,14 @@ test("pins multiple artifacts per turn, preserves old citations, swaps scope, re
   await page.getByRole("button", { name: "Save attachments" }).click();
   await expect(page.getByText("No artifacts are attached.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await page.getByRole("button", { name: "Delete chat" }).click();
+  const deleteDialog = page.getByRole("dialog", { name: "Delete chat?" });
+  await deleteDialog.getByRole("button", { name: "Cancel" }).click();
+  expect(conversationDeleted).toBe(false);
+  await page.getByRole("button", { name: "Delete chat" }).click();
+  await deleteDialog.getByRole("button", { name: "Delete chat" }).click();
+  await expect(page.getByText("Chat deleted.")).toBeVisible();
+  expect(conversationDeleted).toBe(true);
 });
 
 test("late turns, retries, loads, and attachment saves stay with their conversation", async ({ page }) => {

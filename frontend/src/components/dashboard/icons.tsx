@@ -54,6 +54,18 @@ export function ChatIcon(props: IconProps) {
   );
 }
 
+export function EditIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="m14.5 5.5 4 4M4 20l4.5-1 12-12a2.1 2.1 0 0 0-3-3l-12 12z" />
+  </Icon>;
+}
+
+export function TrashIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7" />
+  </Icon>;
+}
+
 export function PresentationIcon(props: IconProps) {
   return (
     <Icon {...props}>

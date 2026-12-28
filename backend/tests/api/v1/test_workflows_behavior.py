@@ -49,6 +49,22 @@ def test_delete_artifact_is_scoped_to_the_owner(found):
     assert owner_id in params.values()
 
 
+@pytest.mark.parametrize("found", [True, False])
+def test_delete_conversation_is_scoped_to_the_owner(found):
+    conversation_id, owner_id = uuid.uuid4(), uuid.uuid4()
+    db = FakeSession([FakeResult(scalar=conversation_id if found else None)])
+    user = SimpleNamespace(auth_user_id=owner_id)
+    if found:
+        run_sync(workflows.delete_conversation(conversation_id, user, db))
+    else:
+        with pytest.raises(HTTPException) as error:
+            run_sync(workflows.delete_conversation(conversation_id, user, db))
+        assert error.value.status_code == 404
+    params = db.statements[0].compile().params
+    assert conversation_id in params.values()
+    assert owner_id in params.values()
+
+
 class UploadRequest:
     headers = {"authorization": "Bearer test-token"}
 

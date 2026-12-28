@@ -14,7 +14,7 @@ const failureMessages: Record<string, string> = {
   encrypted_pdf: "This PDF is encrypted and cannot be extracted.",
   no_readable_text: "No readable text was found.",
   space_embed_unavailable: "The Hugging Face Space did not provide its public page. Try its direct hf.space URL.",
-  browser_verification_required: "This site requires browser verification.",
+  browser_verification_required: "The site returned a browser verification page. Upload an accessible copy to extract the article.",
   authentication_required: "This page requires sign-in.",
   certificate_error: "The site's security certificate could not be verified.",
   unsupported_source: "Extraction is not available for this source.",
@@ -113,7 +113,7 @@ export function ResourceExtraction({ accessToken, resourceId, onStatusChange }: 
         {status?.version_id && <button type="button" className="workspace-source-action btn btn-secondary"
           onClick={() => void view()}>View text</button>}
       </div>
-      {version && <div className="rounded-lg bg-paper p-4">
+      {version && version.id === status?.version_id && <div className="rounded-lg bg-paper p-4">
         {version.fetched_at && <p className="text-muted">Fetched {new Date(version.fetched_at).toLocaleString()}</p>}
         {typeof version.metadata.final_url === "string" && <p className="break-all text-muted">{version.metadata.final_url}</p>}
         {Array.isArray(version.metadata.textless_pages) && version.metadata.textless_pages.length > 0 && (

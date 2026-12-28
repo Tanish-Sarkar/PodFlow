@@ -444,7 +444,7 @@ async def list_artifacts(
             & (latest_versions.c.version_rank == 1),
         )
         .where(KnowledgeArtifact.owner_id == user.auth_user_id)
-        .order_by(KnowledgeArtifact.updated_at.desc())
+        .order_by(KnowledgeArtifact.updated_at.desc(), KnowledgeArtifact.id.desc())
         .limit(limit)
         .offset(offset)
     )
@@ -669,6 +669,21 @@ async def list_conversations(
             )
         )
     return output
+
+
+@private_router.delete("/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(
+    conversation_id: uuid.UUID,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    result = await db.execute(
+        delete(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.owner_id == user.auth_user_id,
+        ).returning(Conversation.id)
+    )
+    _not_found(result.scalar_one_or_none(), "Conversation")
 
 
 @private_router.put("/conversations/{conversation_id}/title", response_model=ConversationRead)

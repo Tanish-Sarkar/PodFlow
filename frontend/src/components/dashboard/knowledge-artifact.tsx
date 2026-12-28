@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { recentArtifactIds, recordArtifactUse } from "@/lib/recent-artifacts";
 import {
   createKnowledgeRun,
   deleteArtifact,
@@ -13,15 +15,16 @@ import {
   listArtifacts,
   type ArtifactReference,
   type ArtifactStatement,
-  type ArtifactVersion,
   type KnowledgeArtifact,
   type KnowledgeRun,
   type DocumentShare,
   type DocumentShareMetadata,
 } from "@/lib/resources-api";
 import { KnowledgeIcon } from "./icons";
+import { ActionDialog } from "./action-dialog";
 
 const GENERATION_FAILURES: Record<string, string> = {
+  browser_verification_required: "A saved source contains a browser verification page. Use an accessible copy and extract it again.",
   invalid_model_output: "The model returned an invalid artifact. Retry generation.",
   ollama_model_missing: "The configured Ollama model is missing. Check the models in Ollama.",
   ollama_output_limit: "The local model ran out of space for its answer. Try fewer or shorter sources.",
@@ -276,14 +279,14 @@ function clearIdempotencyKey(resourceIds: string[]) {
 
 export function KnowledgeArtifactSection({
   accessToken,
-  selectedResourceIds,
+  selectedResourceIds = [],
   onGenerationComplete,
-  onRecentVersionChange,
+  mode,
 }: {
   accessToken: string | null;
-  selectedResourceIds: string[];
-  onGenerationComplete: () => void;
-  onRecentVersionChange: (version: ArtifactVersion | null) => void;
+  selectedResourceIds?: string[];
+  onGenerationComplete?: () => void;
+  mode: "recent" | "all";
 }) {
   const [artifacts, setArtifacts] = useState<KnowledgeArtifact[]>([]);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
@@ -294,6 +297,9 @@ export function KnowledgeArtifactSection({
   const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<KnowledgeArtifact | null>(null);
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const reloadArtifacts = useCallback(async () => {
     if (!accessToken) return [];
@@ -303,15 +309,14 @@ export function KnowledgeArtifactSection({
       const saved = await listArtifacts(accessToken);
       setArtifacts(saved);
       setLoadState("ready");
-      onRecentVersionChange(saved.find((item) => item.latest_version)?.latest_version ?? null);
+      setRecentIds(recentArtifactIds(accessToken));
       return saved;
     } catch (error) {
       setLoadState("error");
       setLoadError(error instanceof Error ? error.message : "Could not load knowledge artifacts.");
-      onRecentVersionChange(null);
       return [];
     }
-  }, [accessToken, onRecentVersionChange]);
+  }, [accessToken]);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -323,17 +328,27 @@ export function KnowledgeArtifactSection({
         if (!active) return;
         setArtifacts(saved);
         setLoadState("ready");
-        onRecentVersionChange(saved.find((item) => item.latest_version)?.latest_version ?? null);
+        setRecentIds(recentArtifactIds(token));
       } catch (error) {
         if (!active) return;
         setLoadState("error");
         setLoadError(error instanceof Error ? error.message : "Could not load knowledge artifacts.");
-        onRecentVersionChange(null);
       }
     }
     void loadSavedArtifacts();
     return () => { active = false; };
-  }, [accessToken, onRecentVersionChange]);
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    const update = () => setRecentIds(recentArtifactIds(accessToken));
+    window.addEventListener("podflow:recent-artifacts", update);
+    window.addEventListener("storage", update);
+    return () => {
+      window.removeEventListener("podflow:recent-artifacts", update);
+      window.removeEventListener("storage", update);
+    };
+  }, [accessToken]);
 
   async function waitForCompletion(run: KnowledgeRun): Promise<KnowledgeRun> {
     let current = run;
@@ -364,10 +379,11 @@ export function KnowledgeArtifactSection({
         return;
       }
       clearIdempotencyKey(selectedIds);
-      onGenerationComplete();
+      onGenerationComplete?.();
       setProgress(null);
+      recordArtifactUse(accessToken, run.artifact_id);
       const saved = await reloadArtifacts();
-      setActiveArtifactId(run.artifact_id);
+      if (mode === "all") setActiveArtifactId(run.artifact_id);
       if (!saved.some((artifact) => artifact.id === run.artifact_id)) {
         setLoadError("The artifact was created, but the list did not refresh. Use Refresh to reopen it.");
       }
@@ -380,16 +396,22 @@ export function KnowledgeArtifactSection({
   }
 
   const activeArtifact = artifacts.find((artifact) => artifact.id === activeArtifactId) ?? null;
+  const displayedArtifacts = mode === "all" ? artifacts : artifacts
+    .filter((artifact) => recentIds.includes(artifact.id))
+    .sort((a, b) => {
+      return recentIds.indexOf(a.id) - recentIds.indexOf(b.id);
+    }).slice(0, 3);
 
   async function removeArtifact(artifact: KnowledgeArtifact) {
     if (!accessToken || deletingId) return;
-    if (!window.confirm(`Delete "${artifact.title}"? Its versions, share links and chat citations will also be deleted.`)) return;
     setDeletingId(artifact.id);
     setDeleteError(null);
     try {
       await deleteArtifact(accessToken, artifact.id);
+      setDeleteTarget(null);
       setActiveArtifactId((current) => current === artifact.id ? null : current);
       await reloadArtifacts();
+      headingRef.current?.focus();
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : "Could not delete this artifact.");
     } finally {
@@ -401,9 +423,11 @@ export function KnowledgeArtifactSection({
     <section aria-labelledby="artifacts-heading">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 id="artifacts-heading" tabIndex={-1} className="text-base font-semibold text-ink">Knowledge artifacts</h2>
-          <p className="mt-1 text-sm text-muted">Select sources with extracted text to create a research brief with citations.</p>
+          <h2 ref={headingRef} id="artifacts-heading" tabIndex={-1} className="text-base font-semibold text-ink">{mode === "recent" ? "Recent artifacts" : "All artifacts"}</h2>
+          <p className="mt-1 text-sm text-muted">{mode === "recent" ? "Recently opened or created research briefs on this browser." : "Browse and manage all your saved research briefs."}</p>
         </div>
+        {mode === "recent" && <div className="flex flex-wrap gap-2">
+        <Link href="/dashboard/artifacts" className="btn btn-secondary text-sm">View all artifacts</Link>
         <button
           type="button"
           onClick={() => void createArtifact()}
@@ -412,42 +436,56 @@ export function KnowledgeArtifactSection({
         >
           <KnowledgeIcon className="size-4" />
           {generating ? "Creating brief…" : generationFailure ? "Retry generation" : "Create research brief"}
-        </button>
+        </button></div>}
       </div>
       {!accessToken && <p className="rounded-lg bg-paper p-4 text-sm text-muted">Sign in with an account to create and reopen saved artifacts.</p>}
       {progress && <p role="status" className="mb-3 text-sm text-muted">{progress}</p>}
       {generationFailure && <p role="alert" className="mb-3 text-sm text-red-600">{generationFailure}</p>}
-      {deleteError && <p role="alert" className="mb-3 text-sm text-red-600">{deleteError}</p>}
+      {deleteTarget && <ActionDialog
+        title="Delete research brief?"
+        description={`“${deleteTarget.title}” and its versions, share links, and chat citations will be permanently deleted.`}
+        busy={deletingId !== null}
+        onDismiss={() => setDeleteTarget(null)}
+      >
+        {deleteError && <p role="alert" className="mt-4 text-sm text-red-600">{deleteError}</p>}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" autoFocus disabled={deletingId !== null} onClick={() => setDeleteTarget(null)} className="btn btn-secondary text-sm">Cancel</button>
+          <button type="button" disabled={deletingId !== null} onClick={() => void removeArtifact(deleteTarget)} className="btn bg-red-700 text-sm text-white hover:bg-red-800 disabled:opacity-50">{deletingId ? "Deleting…" : "Delete brief"}</button>
+        </div>
+      </ActionDialog>}
       {accessToken && loadState === "loading" && <p role="status" className="text-sm text-muted">Loading saved artifacts…</p>}
       {loadState === "error" && <div className="mb-3 flex items-center justify-between gap-3 text-sm text-red-600">
         <p role="alert">{loadError}</p>
         <button type="button" onClick={() => void reloadArtifacts()} className="btn btn-secondary text-sm">Refresh</button>
       </div>}
-      {loadState === "ready" && artifacts.length === 0 && accessToken && (
+      {loadState === "ready" && displayedArtifacts.length === 0 && accessToken && (
         <div className="rounded-xl border border-dashed border-line-strong bg-paper p-5">
-          <p className="font-medium text-ink">Your research briefs will appear here</p>
-          <p className="mt-2 text-sm leading-6 text-muted">Extract a source, select it, and create a brief to keep its findings and references together.</p>
+          <p className="font-medium text-ink">{mode === "recent" ? "No recent artifacts on this browser" : "Your research briefs will appear here"}</p>
+          <p className="mt-2 text-sm leading-6 text-muted">{mode === "recent" ? "Open a saved artifact or create a brief to add it here." : "Extract a source, select it, and create a brief to keep its findings and references together."}</p>
         </div>
       )}
-      {loadState === "ready" && artifacts.length > 0 && (
+      {loadState === "ready" && displayedArtifacts.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {artifacts.map((artifact) => (
+          {displayedArtifacts.map((artifact) => (
             <article key={artifact.id} className="flex flex-col rounded-xl border border-line bg-surface p-5 [box-shadow:var(--shadow-card)]">
               <div className="mb-3 flex size-9 items-center justify-center rounded-lg bg-tint" aria-hidden="true">
                 <KnowledgeIcon className="size-5 text-primary" />
               </div>
               <h3 className="text-[15px] font-semibold text-ink">{artifact.latest_version?.content.title ?? artifact.title}</h3>
-              <p className="mt-2 flex-1 text-[13px] leading-relaxed text-body">{artifact.latest_version?.content.summary ?? "Saved knowledge artifact"}</p>
+              {mode === "all" && <p className="mt-2 flex-1 text-[13px] leading-relaxed text-body">{artifact.latest_version?.content.summary ?? "Saved knowledge artifact"}</p>}
               <p className="mt-3 text-xs text-muted">
                 {artifact.latest_version?.content.sources.length ?? 0} pinned source versions · v{artifact.latest_version?.version_number ?? "—"}
               </p>
-              <button type="button" onClick={() => setActiveArtifactId(artifact.id)} className="btn btn-secondary mt-4 w-full text-sm">
+              {mode === "all" && <button type="button" onClick={() => { if (accessToken) recordArtifactUse(accessToken, artifact.id); setActiveArtifactId(artifact.id); }} className="btn btn-secondary mt-4 w-full text-sm">
                 Open knowledge artifact
-              </button>
-              {artifact.latest_version && <a href={`/dashboard/artifacts/${encodeURIComponent(artifact.id)}/versions/${encodeURIComponent(artifact.latest_version.id)}`} className="mt-3 text-center text-sm text-primary underline">Open full document</a>}
-              <button type="button" disabled={deletingId !== null} onClick={() => void removeArtifact(artifact)} className="mt-3 text-sm text-red-700 underline disabled:opacity-50" aria-label={`Delete ${artifact.title}`}>
+              </button>}
+              {artifact.latest_version && accessToken && <Link onClick={() => recordArtifactUse(accessToken, artifact.id)} href={`/dashboard/artifacts/${encodeURIComponent(artifact.id)}/versions/${encodeURIComponent(artifact.latest_version.id)}`} className="btn btn-secondary mt-3 text-sm">Open full document</Link>}
+              {mode === "all" && <button type="button" disabled={deletingId !== null} onClick={() => {
+                setDeleteError(null);
+                setDeleteTarget(artifact);
+              }} className="btn mt-3 border border-red-300 bg-red-50 text-sm text-red-800 hover:bg-red-100 disabled:opacity-50" aria-label={`Delete ${artifact.title}`}>
                 {deletingId === artifact.id ? "Deleting…" : "Delete"}
-              </button>
+              </button>}
             </article>
           ))}
         </div>

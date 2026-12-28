@@ -30,7 +30,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard", label: "Home", Icon: OverviewIcon },
   { href: "/dashboard#add-resources-heading", label: "Sources", Icon: LinkIcon, section: "add-resources-heading" },
-  { href: "/dashboard#artifacts-heading", label: "Artifacts", Icon: KnowledgeIcon, section: "artifacts-heading" },
+  { href: "/dashboard/artifacts", label: "Artifacts", Icon: KnowledgeIcon },
   { href: "/dashboard/chat", label: "Chat", Icon: ChatIcon },
 ];
 
@@ -82,7 +82,7 @@ function SidebarContent({
 }) {
   const section = NAV_ITEMS.find((item) => item.section && hash === `#${item.section}`);
   const activeIndex = NAV_ITEMS.findIndex((item) => {
-    if (pathname.startsWith("/dashboard/artifacts/")) return item.label === "Artifacts";
+    if (pathname === "/dashboard/artifacts" || pathname.startsWith("/dashboard/artifacts/")) return item.label === "Artifacts";
     if (pathname === "/dashboard" && section) return item === section;
     return item.href === pathname;
   });
