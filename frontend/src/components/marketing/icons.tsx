@@ -50,16 +50,6 @@ export function DocumentIcon(props: IconProps) {
   );
 }
 
-export function LayersIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="m12 4 8.5 4.5L12 13 3.5 8.5z" />
-      <path d="m3.5 12.5 8.5 4.5 8.5-4.5" />
-      <path d="m3.5 16.5 8.5 4.5 8.5-4.5" />
-    </Icon>
-  );
-}
-
 export function LinkNodesIcon(props: IconProps) {
   return (
     <Icon {...props}>
@@ -99,44 +89,10 @@ export function ExportIcon(props: IconProps) {
   );
 }
 
-export function PlugIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M9 3.5v4M15 3.5v4" />
-      <path d="M6.5 7.5h11v3.5a5.5 5.5 0 0 1-11 0z" />
-      <path d="M12 16.5v4" />
-    </Icon>
-  );
-}
-
-export function CheckIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="m5 12.5 4.5 4.5L19 7.5" />
-    </Icon>
-  );
-}
-
-export function MinusIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M6 12h12" />
-    </Icon>
-  );
-}
-
 export function ArrowRightIcon(props: IconProps) {
   return (
     <Icon {...props}>
       <path d="M5 12h14M13 6l6 6-6 6" />
-    </Icon>
-  );
-}
-
-export function ArrowDownIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M12 5v14M6 13l6 6 6-6" />
     </Icon>
   );
 }
@@ -162,26 +118,6 @@ export function MailIcon(props: IconProps) {
     <Icon {...props}>
       <rect x="3.5" y="5.5" width="17" height="13" rx="2.5" />
       <path d="m4.5 8 7.5 5.5L19.5 8" />
-    </Icon>
-  );
-}
-
-export function TasksIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="m4.5 7 1.8 1.8L9.5 5.5M4.5 16l1.8 1.8 3.2-3.3" />
-      <path d="M13 7.5h6.5M13 16.5h6.5" />
-    </Icon>
-  );
-}
-
-export function SectionsIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <rect x="4" y="4" width="7" height="7" rx="1.5" />
-      <rect x="13" y="4" width="7" height="7" rx="1.5" />
-      <rect x="4" y="13" width="7" height="7" rx="1.5" />
-      <rect x="13" y="13" width="7" height="7" rx="1.5" />
     </Icon>
   );
 }

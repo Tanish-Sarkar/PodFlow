@@ -5,6 +5,7 @@ import trafilatura
 from lxml import html
 
 from podflow.extraction.html_parser import extract_html_text
+from podflow.extraction.service import ExtractionError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "html"
 
@@ -45,3 +46,20 @@ def test_section_order_is_preserved():
     assert result
     assert result.index("Community garden") < result.index("Harvest")
     assert result.index("Harvest") < result.index("The first harvest")
+
+
+def test_browser_check_page_is_not_saved_as_article_text():
+    body = b"""<html><body><article><h1>A quick browser check, then you&#8217;re on your way</h1>
+    <p>This is a measure against bots and malicious requests. Your browser is given a calculation
+    task to confirm it is a valid client. You are granted access to the website.</p>
+    </article></body></html>"""
+    with pytest.raises(ExtractionError, match="browser_verification_required"):
+        extract_html_text(body, "https://example.com/article")
+
+
+def test_article_discussing_browser_verification_is_not_rejected():
+    body = b"""<html><body><article><h1>Browser security research</h1><p>Browser verification
+    is a measure against bots and malicious requests. In this research we study why websites
+    sometimes ask users to complete a browser check before providing the requested page.</p>
+    </article></body></html>"""
+    assert "Browser verification" in extract_html_text(body, "https://example.com/research")

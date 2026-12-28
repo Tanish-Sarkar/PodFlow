@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -14,14 +15,21 @@ from podflow.chat.answer import ChatAnswer, generate_chat_answer
 from podflow.chat.embedding_cache import get_or_create_clip_embeddings
 from podflow.chat.embeddings import EmbeddingFailure, GeminiEmbedder
 from podflow.chat.evidence import EvidenceClip, project_artifact
+from podflow.chat.flow import load_sources, rank_sources, run_retrieval, source_clips
+from podflow.chat.local_judge import LocalJudge
 from podflow.chat.retrieval import (
     DEFAULT_TOP_K,
     MAX_CLIPS,
+    is_overview_question,
+    overview_clips,
     rank_clips,
     rank_lexical_clips,
 )
 from podflow.core.config import get_settings
+from podflow.core.event_log import event, failure, step
+from podflow.extraction.challenge import is_browser_verification_text
 from podflow.knowledge.provider import GroqProvider, ProviderFailure
+from podflow.ollama import OllamaEmbedder, OllamaProvider
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
     ChatMessage,
@@ -35,10 +43,12 @@ from podflow.persistence.db.session import owner_transaction
 from podflow.schemas.knowledge_artifact import KnowledgeArtifactContent
 
 MAX_EMBEDDING_SECONDS = 75
-MAX_RETRIEVAL_SECONDS = MAX_EMBEDDING_SECONDS * 2
+MAX_RETRIEVAL_SECONDS = MAX_EMBEDDING_SECONDS * 4
 MAX_GENERATION_SECONDS = 75
-TURN_LEASE = timedelta(seconds=MAX_RETRIEVAL_SECONDS + MAX_GENERATION_SECONDS + 30)
-logger = logging.getLogger(__name__)
+TURN_LEASE = timedelta(
+    seconds=MAX_RETRIEVAL_SECONDS + MAX_EMBEDDING_SECONDS * 2 + MAX_GENERATION_SECONDS * 2 + 30
+)
+_GREETING = re.compile(r"(?:hi|hello|hey)(?:\s+(?:there|podflow))?[.!?]*", re.IGNORECASE)
 
 
 class ChatTurnError(HTTPException):
@@ -279,7 +289,7 @@ async def _claim_turn(
 
 
 async def _finish_success(
-    turn: TurnInput, answer: ChatAnswer, retrieval_mode: str
+    turn: TurnInput, answer: ChatAnswer, retrieval_mode: str | None
 ) -> None:
     async with owner_transaction(turn.owner_id) as db:
         question = await db.scalar(
@@ -288,6 +298,7 @@ async def _finish_success(
             .with_for_update()
         )
         if question is None or question.status != "generating" or question.attempt != turn.attempt:
+            event("chat.turn.save_skipped", message_id=turn.message_id, attempt=turn.attempt)
             return
         assistant = ChatMessage(
             conversation_id=turn.conversation_id,
@@ -320,6 +331,8 @@ async def _finish_success(
         question.failure_code = None
         question.generation_started_at = None
         await db.flush()
+    event("chat.turn.saved", message_id=turn.message_id, assistant_message_id=assistant.id,
+          attempt=turn.attempt, status=answer.status, citation_count=len(answer.citations))
 
 
 async def _finish_failure(turn: TurnInput, code: str) -> None:
@@ -352,67 +365,204 @@ async def process_chat_turn(
 ) -> None:
     turn = await _claim_turn(owner_id, conversation_id, message_id)
     if turn is None:
+        event("chat.turn.not_claimed", conversation_id=conversation_id, message_id=message_id)
         return
+    trace = {"message_id": message_id, "conversation_id": conversation_id, "attempt": turn.attempt}
+    event("chat.turn.started", artifact_version_ids=turn.artifact_version_ids, **trace)
     code = "generation_failed"
     try:
+        if _GREETING.fullmatch(turn.content.strip()):
+            answer = ChatAnswer(
+                "answered", "Hi! What would you like to know about your sources?", ()
+            )
+            await _finish_success(turn, answer, None)
+            return
         settings = get_settings()
-        if settings.groq_api_key is None:
+        use_ollama = settings.ai_backend == "ollama"
+        if use_ollama:
+            provider = OllamaProvider(
+                settings.ollama_port,
+                settings.ollama_model_id,
+                settings.ollama_context_tokens,
+                timeout_seconds=settings.knowledge_generation_timeout_seconds,
+            )
+            embedding_model = f"ollama:{settings.ollama_embedding_model_id}"
+            dimensions = settings.ollama_embedding_dimensions
+            embedder = OllamaEmbedder(
+                settings.ollama_port, settings.ollama_embedding_model_id, dimensions
+            )
+        elif settings.groq_api_key is None:
             raise ProviderFailure("provider_not_configured")
-        clips = _clips(turn)
-        retrieval_mode = "hybrid"
-        if clips:
-            ranked = None
-            if settings.gemini_api_key is not None:
-                embedder = GeminiEmbedder(
-                    settings.gemini_api_key,
-                    model=settings.gemini_embedding_model_id,
-                    dimensions=settings.gemini_embedding_dimensions,
-                )
-                try:
-                    doc_vectors = await asyncio.wait_for(
-                        get_or_create_clip_embeddings(
-                            owner_id,
-                            clips,
-                            embedder,
-                            model=settings.gemini_embedding_model_id,
-                            dimensions=settings.gemini_embedding_dimensions,
-                        ),
-                        timeout=MAX_EMBEDDING_SECONDS,
-                    )
-                    query_vector = await asyncio.wait_for(
-                        embedder.embed_query(turn.content), timeout=MAX_EMBEDDING_SECONDS
-                    )
-                    ranked = rank_clips(
-                        turn.content, clips, query_vector, doc_vectors, top_k=DEFAULT_TOP_K
-                    )
-                except EmbeddingFailure as exc:
-                    logger.info(
-                        "Chat using keyword fallback after embedding failure (%s)", exc.code
-                    )
-                except TimeoutError:
-                    logger.info("Chat using keyword fallback after embedding timeout")
-            if ranked is None:
-                retrieval_mode = "keyword_fallback"
-                ranked = rank_lexical_clips(turn.content, clips, top_k=DEFAULT_TOP_K)
-            evidence = [item.clip for item in ranked]
         else:
-            evidence = []
-        provider = GroqProvider(
-            settings.groq_api_key,
-            settings.knowledge_model_id,
-            timeout_seconds=settings.knowledge_generation_timeout_seconds,
+            provider = GroqProvider(
+                settings.groq_api_key,
+                settings.knowledge_model_id,
+                timeout_seconds=settings.knowledge_generation_timeout_seconds,
+            )
+            embedding_model = settings.gemini_embedding_model_id
+            dimensions = settings.gemini_embedding_dimensions
+            embedder = (
+                GeminiEmbedder(
+                    settings.gemini_api_key, model=embedding_model, dimensions=dimensions
+                )
+                if settings.gemini_api_key is not None else None
+            )
+        clips = _clips(turn)
+        titles = {
+            version_id: raw.get("title", "Artifact")
+            for version_id, raw in turn.artifact_contents
+        }
+        loaded_sources = await asyncio.wait_for(
+            load_sources(turn.owner_id, turn.artifact_version_ids, titles),
+            timeout=MAX_EMBEDDING_SECONDS,
         )
-        answer = await asyncio.wait_for(
-            generate_chat_answer(turn.content, evidence, provider, list(turn.history)),
-            timeout=MAX_GENERATION_SECONDS,
+        blocked_versions = {
+            source.version_id for source in loaded_sources
+            if source.url and is_browser_verification_text(source.text)
+        }
+        clips = [
+            clip for clip in clips
+            if all(
+                citation.source_version_id not in blocked_versions for citation in clip.citations
+            )
+        ]
+        judge = (
+            LocalJudge(settings.chat_judge_port, settings.chat_judge_model_id,
+                       settings.knowledge_generation_timeout_seconds)
+            if getattr(settings, "chat_judge_backend", "same") == "lmstudio" else provider
         )
+        event("chat.evidence.projected", clip_count=len(clips), backend=settings.ai_backend,
+              **trace)
+        overview = is_overview_question(turn.content)
+        retrieval_mode = None if overview else "hybrid"
+        doc_vectors = None
+        if clips and embedder is not None and not overview:
+            try:
+                doc_vectors = await asyncio.wait_for(
+                    get_or_create_clip_embeddings(
+                        owner_id,
+                        clips,
+                        embedder,
+                        model=embedding_model,
+                        dimensions=dimensions,
+                    ),
+                    timeout=MAX_EMBEDDING_SECONDS,
+                )
+            except (EmbeddingFailure, TimeoutError) as exc:
+                if use_ollama:
+                    if isinstance(exc, TimeoutError):
+                        raise EmbeddingFailure("embedding_timeout") from None
+                    raise
+                failure("chat.embedding.keyword_fallback", exc,
+                        stage="document_embeddings", **trace)
+        if doc_vectors is None and not overview:
+            retrieval_mode = "keyword_fallback"
+
+        async def sources():
+            return loaded_sources
+
+        async def search(query: str) -> list[EvidenceClip]:
+            nonlocal retrieval_mode
+            source_evidence = [
+                clip for source in await sources() for clip in source_clips(source)
+            ]
+            if overview:
+                return overview_clips(source_evidence or clips)
+            source_results = rank_sources(query, source_evidence)
+            if embedder is not None and doc_vectors is not None:
+                try:
+                    with step("chat.embedding.query", query_chars=len(query), **trace):
+                        vector = await asyncio.wait_for(
+                            embedder.embed_query(query), timeout=MAX_EMBEDDING_SECONDS
+                        )
+                    artifact_results = [
+                        item.clip
+                        for item in rank_clips(
+                            query, clips, vector, doc_vectors, top_k=DEFAULT_TOP_K
+                        )
+                    ]
+                    return (source_results + artifact_results)[:DEFAULT_TOP_K]
+                except (EmbeddingFailure, TimeoutError) as exc:
+                    if use_ollama:
+                        if isinstance(exc, TimeoutError):
+                            raise EmbeddingFailure("embedding_timeout") from None
+                        raise
+                    retrieval_mode = "keyword_fallback"
+                    failure("chat.embedding.keyword_fallback", exc,
+                            stage="query_embedding", **trace)
+            artifact_results = [
+                item.clip for item in rank_lexical_clips(query, clips, top_k=DEFAULT_TOP_K)
+            ]
+            return (source_results + artifact_results)[:DEFAULT_TOP_K]
+
+        # The single retrieval budget keeps the lease valid across all graph nodes.
+        result = await asyncio.wait_for(
+            run_retrieval(
+                turn.content, settings.chat_evidence_threshold, judge, search, sources
+            ),
+            timeout=MAX_RETRIEVAL_SECONDS - MAX_EMBEDDING_SECONDS,
+        )
+        event(
+            "chat.retrieval.completed", backend=settings.ai_backend, path=result.get("path", []),
+            scores=result.get("scores", []), retries=result.get("retry_count", 0),
+            fallback=result.get("fallback") or "artifact", supported=result.get("supported", False),
+            retrieval_mode=retrieval_mode, overview=overview, **trace,
+        )
+        history = (
+            [{**item, "content": item["content"][:500]} for item in turn.history[-2:]]
+            if use_ollama else list(turn.history)
+        )
+        if result.get("supported"):
+            with step("chat.model.answer", level=logging.INFO,
+                      evidence_count=len(result["evidence"]), **trace):
+                answer = await asyncio.wait_for(
+                    generate_chat_answer(
+                    turn.content, result["evidence"], provider,
+                    history,
+                    ),
+                    timeout=MAX_GENERATION_SECONDS,
+                )
+            if answer.status == "insufficient" and "live_page" not in result.get("path", []):
+                fallback = await asyncio.wait_for(
+                    run_retrieval(
+                        turn.content, settings.chat_evidence_threshold, judge, search, sources,
+                        start_at_sources=True,
+                        exclude_ids=frozenset(clip.id for clip in result["evidence"]),
+                    ),
+                    timeout=MAX_EMBEDDING_SECONDS,
+                )
+                event(
+                    "chat.retrieval.answer_retry", path=fallback.get("path", []),
+                    supported=fallback.get("supported", False), **trace,
+                )
+                if fallback.get("supported"):
+                    answer = await asyncio.wait_for(
+                        generate_chat_answer(turn.content, fallback["evidence"], provider, history),
+                        timeout=MAX_GENERATION_SECONDS,
+                    )
+        else:
+            answer = ChatAnswer(
+                "insufficient",
+                "The attached artifacts and their sources do not contain "
+                "enough evidence to answer this question.",
+                (),
+            )
+        if answer.status == "insufficient" and any(
+            source.url and is_browser_verification_text(source.text)
+            for source in loaded_sources or ()
+        ):
+            answer = ChatAnswer(
+                "insufficient",
+                "The pinned artifact uses a saved browser verification page. In Sources, "
+                "upload an accessible copy of the article and extract its text. Create a "
+                "research brief from that source, then replace this attachment and save "
+                "your attachments before asking again.",
+                (),
+            )
         await _finish_success(turn, answer, retrieval_mode)
-    except EmbeddingFailure as exc:
+    except (EmbeddingFailure, ProviderFailure, ChatTurnError) as exc:
         code = exc.code
-    except ProviderFailure as exc:
-        code = exc.code
-    except ChatTurnError as exc:
-        code = exc.code
+        failure("chat.turn.failed", exc, failure_code=code, **trace)
     except Exception as exc:
         from podflow.chat.answer import InvalidChatAnswer
 
@@ -422,6 +572,7 @@ async def process_chat_turn(
             code = "generation_timeout"
         else:
             code = "generation_failed"
+        failure("chat.turn.failed", exc, failure_code=code, **trace)
     if code != "generation_failed" or not await _is_answered(turn):
         await _finish_failure(turn, code)
 
@@ -430,22 +581,3 @@ async def _is_answered(turn: TurnInput) -> bool:
     async with owner_transaction(turn.owner_id) as db:
         message = await db.scalar(select(ChatMessage).where(ChatMessage.id == turn.message_id))
         return message is not None and message.status == "answered"
-
-
-async def read_turn(owner_id: uuid.UUID, conversation_id: uuid.UUID, message_id: uuid.UUID):
-    from podflow.persistence.db.models.knowledge import ChatMessage
-
-    async with owner_transaction(owner_id) as db:
-        conversation = await db.scalar(
-            select(Conversation).where(
-                Conversation.id == conversation_id, Conversation.owner_id == owner_id
-            )
-        )
-        if conversation is None:
-            raise ChatTurnError(404, "conversation_not_found")
-        return await db.scalar(
-            select(ChatMessage).where(
-                ChatMessage.id == message_id,
-                ChatMessage.conversation_id == conversation_id,
-            )
-        )

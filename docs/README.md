@@ -1,6 +1,6 @@
 # PodFlow Documentation Index
 
-This repository distinguishes the intended product from the current implementation. The public site and backend foundation exist; most knowledge workflows remain planned.
+See [Application Implementation](../APPLICATION_IMPLEMENTATION.md) for the current system. This index also links to product plans and historical checkpoints.
 
 ## Sources of truth
 
@@ -39,13 +39,3 @@ If a code path, migration, command result, and planning statement disagree about
 14. [14 — Marketing landing-page UI/UX specification](14_Marketing_Landing_Page_UI_UX_Spec.md)
 15. [18 — Backend environment and Supabase setup](18_Backend_Environment_and_Supabase_Setup.md)
 16. [19 — Database schema and migrations](19_Database_Schema_and_Migrations.md)
-
-## Current component shape
-
-```text
-Browser -> Next.js public marketing page (implemented, static/demo interactions)
-FastAPI -> /api/v1/health/* -> SQLAlchemy -> configured PostgreSQL connection
-```
-
-The intended future shape—dashboard, PWA, extension, artifacts, chat, presentations, exports, sharing, and connectors through a central API—is in the master specification. Consult the current code to establish implementation status; older planning snapshots remain available in Git history.
-

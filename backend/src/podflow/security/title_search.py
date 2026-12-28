@@ -9,6 +9,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from podflow.core.config import get_settings
+from podflow.core.event_log import step, url_fields
 
 _MAX_RESPONSE_BYTES = 262_144
 
@@ -99,7 +100,10 @@ async def search_indexed_title(url: str) -> str | None:
     if not settings.searxng_url:
         return None
     password = settings.searxng_password
-    return await asyncio.to_thread(
-        _lookup_sync, url, settings.searxng_url, settings.searxng_username,
-        password.get_secret_value() if password else None,
-    )
+    with step("source.title_lookup", provider="searxng", **url_fields(url)) as fields:
+        result = await asyncio.to_thread(
+            _lookup_sync, url, settings.searxng_url, settings.searxng_username,
+            password.get_secret_value() if password else None,
+        )
+        fields["title_found"] = result is not None
+        return result

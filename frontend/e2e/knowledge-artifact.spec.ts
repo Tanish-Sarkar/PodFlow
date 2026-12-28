@@ -40,6 +40,7 @@ test("creates, reopens, and exports a cited artifact from two extracted resource
     sources: content.sources,
   };
   let createCalls = 0;
+  let deleted = false;
   await page.route("**/auth/v1/token**", (route) => route.fulfill({ json: { access_token: token, refresh_token: "test-refresh", token_type: "bearer", expires_in: 3600, user } }));
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
@@ -47,7 +48,7 @@ test("creates, reopens, and exports a cited artifact from two extracted resource
     const pathname = url.pathname;
     const headers = { "access-control-allow-origin": "*", "access-control-expose-headers": "Content-Disposition" };
     if (request.method() === "OPTIONS") {
-      await route.fulfill({ status: 204, headers: { ...headers, "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "authorization, content-type, idempotency-key" } });
+      await route.fulfill({ status: 204, headers: { ...headers, "access-control-allow-methods": "GET, POST, DELETE, OPTIONS", "access-control-allow-headers": "authorization, content-type, idempotency-key" } });
       return;
     }
     if (pathname === "/api/v1/resources" && request.method() === "GET") {
@@ -56,7 +57,15 @@ test("creates, reopens, and exports a cited artifact from two extracted resource
       await route.fulfill({ headers, json: { status: "succeeded", run_id: "run-extraction", failure_code: null, version_id: sources.find((source) => pathname.includes(source.id))?.version } });
     } else if (pathname === "/api/v1/artifacts" && request.method() === "GET") {
       const artifact = { id: artifactId, title: content.title, lifecycle_status: "active", latest_version: { id: artifactVersionId, artifact_id: artifactId, version_number: 1, originating_run_id: "50000000-0000-4000-8000-000000000001", content, created_at: "2026-01-01T00:00:00Z" } };
-      await route.fulfill({ headers, json: createCalls ? [artifact] : [] });
+      const otherArtifacts = Array.from({ length: 4 }, (_, index) => ({
+        ...artifact, id: `other-${index}`, title: `Other brief ${index}`,
+        latest_version: { ...artifact.latest_version, id: `other-version-${index}`, artifact_id: `other-${index}`,
+          content: { ...content, title: `Other brief ${index}` } },
+      }));
+      await route.fulfill({ headers, json: createCalls ? [...(!deleted ? [artifact] : []), ...otherArtifacts] : [] });
+    } else if (pathname === `/api/v1/artifacts/${artifactId}` && request.method() === "DELETE") {
+      deleted = true;
+      await route.fulfill({ status: 204, headers });
     } else if (pathname === "/api/v1/knowledge/runs" && request.method() === "POST") {
       createCalls += 1;
       const body = request.postDataJSON() as { resource_ids: string[] };
@@ -88,10 +97,18 @@ test("creates, reopens, and exports a cited artifact from two extracted resource
   await page.getByLabel("Include First source in Knowledge").check();
   await page.getByLabel("Include Second source in Knowledge").check();
   await page.getByRole("button", { name: "Create research brief" }).click();
+  await expect(page.getByRole("heading", { name: "A grounded brief" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Other brief/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "View all artifacts" }).click();
+  await expect(page).toHaveURL(/\/dashboard\/artifacts$/);
+  await expect(page.getByRole("heading", { name: /Other brief/ })).toHaveCount(4);
+  await page.getByRole("article").filter({ has: page.getByRole("heading", { name: "A grounded brief" }) })
+    .getByRole("button", { name: "Open knowledge artifact" }).click();
   await expect(page.locator(`#artifact-view-${artifactId}`)).toBeVisible();
   await expect(page.getByText("Page 1 · source version 20000000-0000-4000-8000-000000000001", { exact: true })).toHaveCount(2);
   await page.reload();
-  await page.getByRole("button", { name: "Open knowledge artifact" }).click();
+  await page.getByRole("article").filter({ has: page.getByRole("heading", { name: "A grounded brief" }) })
+    .getByRole("button", { name: "Open knowledge artifact" }).click();
   await expect(page.locator(`#artifact-view-${artifactId}`)).toBeVisible();
   const downloadPromise = page.waitForEvent("download");
   await page.getByText("Export", { exact: true }).click();
@@ -99,7 +116,8 @@ test("creates, reopens, and exports a cited artifact from two extracted resource
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toBe("a-grounded-brief.md");
   expect(createCalls).toBe(1);
-  await expect(page.getByRole("link", { name: /Continue research/ }))
+  await page.goto("/dashboard");
+  await expect(page.getByRole("link", { name: "Open full document" }))
     .toHaveAttribute("href", `/dashboard/artifacts/${artifactId}/versions/${artifactVersionId}`);
 
   await page.getByRole("link", { name: "Open full document" }).click();
@@ -118,4 +136,18 @@ test("creates, reopens, and exports a cited artifact from two extracted resource
   await page.goto(shareUrl);
   await expect(page.getByRole("heading", { name: "A grounded brief" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Source references" })).toBeVisible();
+  await page.goto("/dashboard/artifacts");
+  const deleteButton = page.getByRole("button", { name: "Delete A grounded brief" });
+  await deleteButton.click();
+  const deleteDialog = page.getByRole("dialog", { name: "Delete research brief?" });
+  await expect(deleteDialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await deleteDialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(deleteDialog).toBeHidden();
+  await expect(deleteButton).toBeFocused();
+  expect(deleted).toBe(false);
+  await deleteButton.click();
+  await deleteDialog.getByRole("button", { name: "Delete brief" }).click();
+  await expect(deleteDialog).toBeHidden();
+  await expect(deleteButton).toHaveCount(0);
+  expect(deleted).toBe(true);
 });

@@ -1,5 +1,7 @@
 import asyncio
 import hashlib
+import html
+import json
 import uuid
 from contextlib import asynccontextmanager
 
@@ -7,6 +9,33 @@ import pytest
 
 from podflow.extraction import orchestration
 from podflow.extraction.service import ExtractionError
+from podflow.security.html_fetch import FetchedHtml
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_hugging_face_extraction_follows_only_the_matching_space_embed(monkeypatch, valid):
+    landing = "https://huggingface.co/spaces/Example/research-guide"
+    embed = "https://example-research-guide.hf.space/"
+    target = embed if valid else "https://other-research-guide.hf.space/"
+    payload = html.escape(json.dumps({"space": {"iframe": {"embedSrc": target}}}), quote=True)
+    sites = []
+
+    async def fetch(url):
+        sites.append(url)
+        if url == landing:
+            return FetchedHtml(landing, f'<div data-props="{payload}">Loading</div>'.encode())
+        return FetchedHtml(embed, b"<article>Real guide</article>")
+
+    monkeypatch.setattr(orchestration, "fetch_html", fetch)
+    if valid:
+        result = asyncio.run(orchestration.fetch_source_html(landing))
+        assert result.final_url == embed
+        assert result.body == b"<article>Real guide</article>"
+        assert sites == [landing, embed]
+    else:
+        with pytest.raises(ExtractionError, match="space_embed_unavailable"):
+            asyncio.run(orchestration.fetch_source_html(landing))
+        assert sites == [landing]
 
 
 def test_bounded_text_preserves_complete_lines(monkeypatch):
@@ -61,6 +90,50 @@ def test_unexpected_parser_exception_has_safe_failure_code():
 
     with pytest.raises(ExtractionError, match="parser_failed"):
         asyncio.run(orchestration._run_parser(broken, b"body"))
+
+
+def test_web_challenge_records_failure_without_saving_version(monkeypatch):
+    body = (b"<html><body><article><h1>A quick browser check, then you're on your way</h1>"
+            b"<p>This is a measure against bots and malicious requests. Your browser is given "
+            b"a calculation task. You are granted access to the website.</p>"
+            b"</article></body></html>")
+    failures = []
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        @asynccontextmanager
+        async def begin(self):
+            yield
+
+        async def execute(self, statement):
+            pass
+
+    async def fetch(url):
+        return FetchedHtml(url, body)
+
+    async def set_user(*args):
+        pass
+
+    async def failed(_db, _owner, _resource, _run, code):
+        failures.append(code)
+
+    async def unexpected_save(*args):
+        pytest.fail("browser check must not be saved")
+
+    monkeypatch.setattr(orchestration, "fetch_source_html", fetch)
+    monkeypatch.setattr(orchestration, "async_session_maker", Session)
+    monkeypatch.setattr(orchestration, "set_rls_user", set_user)
+    monkeypatch.setattr(orchestration, "fail_extraction", failed)
+    monkeypatch.setattr(orchestration, "complete_extraction", unexpected_save)
+    asyncio.run(orchestration.execute_extraction(
+        uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), "https://example.test/article",
+    ))
+    assert failures == ["browser_verification_required"]
 
 
 def test_markdown_source_is_preserved_with_line_provenance(monkeypatch):

@@ -54,6 +54,18 @@ export function ChatIcon(props: IconProps) {
   );
 }
 
+export function EditIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="m14.5 5.5 4 4M4 20l4.5-1 12-12a2.1 2.1 0 0 0-3-3l-12 12z" />
+  </Icon>;
+}
+
+export function TrashIcon(props: IconProps) {
+  return <Icon {...props}>
+    <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7M14 10v7" />
+  </Icon>;
+}
+
 export function PresentationIcon(props: IconProps) {
   return (
     <Icon {...props}>
@@ -69,16 +81,6 @@ export function ExportIcon(props: IconProps) {
     <Icon {...props}>
       <path d="M12 3.5v11M8 7l4-3.5L16 7" />
       <path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
-    </Icon>
-  );
-}
-
-export function IntegrationsIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M9 3.5v4M15 3.5v4" />
-      <path d="M6.5 7.5h11v3.5a5.5 5.5 0 0 1-11 0z" />
-      <path d="M12 16.5v4" />
     </Icon>
   );
 }
@@ -105,15 +107,6 @@ export function CheckCircleIcon(props: IconProps) {
     <Icon {...props}>
       <circle cx="12" cy="12" r="9.5" />
       <path d="m8.5 12.5 2.5 2.5 4.5-5" />
-    </Icon>
-  );
-}
-
-export function ClockIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <circle cx="12" cy="12" r="9.5" />
-      <path d="M12 7v5.5l3.5 2" />
     </Icon>
   );
 }
@@ -177,15 +170,6 @@ export function CloseIcon(props: IconProps) {
   return (
     <Icon {...props}>
       <path d="m6 6 12 12M18 6 6 18" />
-    </Icon>
-  );
-}
-
-export function SparklesIcon(props: IconProps) {
-  return (
-    <Icon {...props}>
-      <path d="M12 3v2M12 19v2M3 12H1M23 12h-2M5.64 5.64 4.22 4.22M19.78 19.78l-1.42-1.42M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-      <circle cx="12" cy="12" r="4" />
     </Icon>
   );
 }

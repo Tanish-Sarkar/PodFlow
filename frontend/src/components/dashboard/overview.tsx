@@ -21,7 +21,6 @@ import {
   type Resource,
   type ResourceOutcome,
   type ExtractionStatus,
-  type ArtifactVersion,
 } from "@/lib/resources-api";
 import {
   PlusIcon,
@@ -32,7 +31,6 @@ import {
   MailIcon,
   AlertIcon,
   ChatIcon,
-  KnowledgeIcon,
 } from "./icons";
 import { cn } from "@/lib/utils";
 
@@ -42,10 +40,9 @@ import { cn } from "@/lib/utils";
 // ---------------------------------------------------------------------------
 // Stats bar
 // ---------------------------------------------------------------------------
-function WorkspaceWelcome({ resourceCount, readyCount, recentVersion, onOpenSources }: {
+function WorkspaceWelcome({ resourceCount, readyCount, onOpenSources }: {
   resourceCount: number | null;
   readyCount: number;
-  recentVersion: ArtifactVersion | null;
   onOpenSources: () => void;
 }) {
   return (
@@ -60,27 +57,16 @@ function WorkspaceWelcome({ resourceCount, readyCount, recentVersion, onOpenSour
           <Link href="/dashboard/chat" className="btn btn-secondary"><ChatIcon className="size-4" /> Open chat</Link>
         </div>
       </div>
-      {(resourceCount !== null || recentVersion) && <div className="min-w-0 rounded-xl border border-line bg-tint p-4 sm:px-5">
+      {resourceCount !== null && <div className="min-w-0 rounded-xl border border-line bg-tint p-4 sm:px-5">
         {resourceCount !== null && (
           <dl className="grid grid-cols-2 gap-3">
             <div><dt className="text-xs text-muted">Saved sources</dt><dd className="mt-1 text-xl font-semibold text-ink tabular-nums">{resourceCount}</dd></div>
             <div><dt className="text-xs text-muted">Ready for a brief</dt><dd className="mt-1 text-xl font-semibold text-evidence tabular-nums">{readyCount}</dd></div>
           </dl>
         )}
-        {recentVersion ? (
-          <Link href={`/dashboard/artifacts/${encodeURIComponent(recentVersion.artifact_id)}/versions/${encodeURIComponent(recentVersion.id)}`} className="mt-3 flex min-w-0 items-center gap-3 rounded-lg border border-line bg-surface p-3 text-ink hover:border-primary">
-            <KnowledgeIcon className="size-5 shrink-0 text-evidence" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs text-muted">Continue research</span>
-              <span className="block truncate text-sm font-semibold">{recentVersion.content.title}</span>
-            </span>
-            <span aria-hidden="true" className="text-evidence">↗</span>
-          </Link>
-        ) : (
-          readyCount > 0 && <a href="#saved-sources-toggle" onClick={onOpenSources} className="link-quiet mt-2 inline-flex min-h-9 items-center text-sm font-medium">
+        {readyCount > 0 && <a href="#saved-sources-toggle" onClick={onOpenSources} className="link-quiet mt-2 inline-flex min-h-9 items-center text-sm font-medium">
             Choose sources for a brief <span className="ml-2" aria-hidden="true">↓</span>
-          </a>
-        )}
+          </a>}
       </div>}
     </header>
   );
@@ -470,7 +456,6 @@ export function DashboardOverview({
   const [resources, setResources] = useState<Resource[]>([]);
   const [extractionStatuses, setExtractionStatuses] = useState<Record<string, ExtractionStatus>>({});
   const [selectedResourceIds, setSelectedResourceIds] = useState<string[]>([]);
-  const [recentVersion, setRecentVersion] = useState<ArtifactVersion | null>(null);
   const [loadState, setLoadState] = useState<ResourceLoadState>(accessToken ? "loading" : "auth_required");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -640,7 +625,6 @@ export function DashboardOverview({
       <WorkspaceWelcome
         resourceCount={visibleLoadState === "ready" ? resources.length : null}
         readyCount={visibleLoadState === "ready" ? readyCount : 0}
-        recentVersion={accessToken ? recentVersion : null}
         onOpenSources={() => { if (savedSourcesRef.current) savedSourcesRef.current.open = true; }}
       />
 
@@ -698,7 +682,7 @@ export function DashboardOverview({
         accessToken={accessToken}
         selectedResourceIds={selectedResourceIds}
         onGenerationComplete={() => setSelectedResourceIds([])}
-        onRecentVersionChange={setRecentVersion}
+        mode="recent"
       />
       </div>
 

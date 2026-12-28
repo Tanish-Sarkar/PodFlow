@@ -187,12 +187,7 @@ export function HeroPreview() {
             >
               {sampleSources.map((source, index) => (
                 <li key={source.n} className="min-w-0">
-                  <SourceCard
-                    source={source}
-                    flowIndex={index}
-                    clampExcerpt
-                    className="h-full"
-                  />
+                  <SourceCard source={source} flowIndex={index} />
                 </li>
               ))}
             </ol>

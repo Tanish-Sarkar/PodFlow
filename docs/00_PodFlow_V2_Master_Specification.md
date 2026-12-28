@@ -2,13 +2,13 @@
 
 **Status:** Target product and architecture baseline (aspirational; not a claim about current implementation)
 
-**Purpose:** Authoritative reference for intended PodFlow product scope and proposed architecture. For verified code status, test results, and repository risks, use [the dated repository audit](15_Repository_Audit.md). Detailed documents in this directory remain supporting specifications.
+**Purpose:** Authoritative reference for PodFlow’s product pitch, intended scope, and proposed architecture. See [Application Implementation](../APPLICATION_IMPLEMENTATION.md) for current code and verification notes. Detailed documents in this directory remain supporting specifications.
 
 ## 1. The product in one paragraph
 
-PodFlow is a knowledge workspace that accepts information from multiple sources, turns it into a durable and evidence-backed **Knowledge Artifact**, and makes that knowledge useful in several ways: a polished web presentation, a cited chat experience, exports, and delivery through email or future integrations. It is not an email-newsletter application with a summarizer attached. Email is one output channel among several.
+PodFlow is a knowledge workspace that turns web pages and documents into reusable, versioned **Knowledge Artifacts**. Users can combine several sources into one brief, trace citations back to the saved evidence, and ask follow-up questions across selected artifacts. They can also export the brief as Markdown, Word, or PDF, or share its web view through a revocable link that expires after 24 hours.
 
-Users can submit YouTube videos, web pages, and files individually or together. PodFlow preserves where knowledge came from, extracts and indexes it, creates an artifact automatically, and lets the user explore, present, share, export, or transform that artifact without reprocessing every original source.
+The sections below describe the broader product direction, including YouTube ingestion, newsletter delivery, additional clients, and external integrations.
 
 ## 2. Product pitch
 
@@ -92,7 +92,8 @@ Artifacts, sources, chunks, presentations, chats, exports, and runs are owner-sc
 
 ### Later, after the core proves useful
 
-- Slack, ClickUp, Notion, and other connectors.
+- **Model Context Protocol (MCP):** a proposed integration for letting external AI clients use selected PodFlow capabilities. The first use case, supported actions, and permission model are open decisions.
+- **Third-party connectors:** Slack, ClickUp, Notion, and other candidates. These are planned integrations. The first connector will be selected based on a concrete use case.
 - Team workspaces and roles.
 - Billing, marketplace/plugin runtime, native desktop apps, and enterprise controls.
 
@@ -409,6 +410,6 @@ Introduce consented feedback, preference profiles, evaluation dashboards, contro
 
 ## 17. Relationship to existing documents
 
-This document supersedes conflicting high-level statements in earlier planning documents. The older files remain useful detailed input, especially for test strategy, deployment, data schemas, and the original POC. They must be reconciled before implementation begins, particularly where they describe extensions/connectors as purely future work or assume mandatory human review for every artifact.
+This document supersedes conflicting high-level statements in earlier planning documents. The supporting files provide detail on testing, deployment, schemas, and earlier decisions. Use the scope above to distinguish target clients from later integrations such as MCP and third-party connectors.
 
 The public marketing page is specified separately in `14_Marketing_Landing_Page_UI_UX_Spec.md`. It is a public SEO experience and must remain distinct from authenticated workspace/help routes.

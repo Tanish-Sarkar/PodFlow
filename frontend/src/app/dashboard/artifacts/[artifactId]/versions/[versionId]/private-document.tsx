@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { ArtifactReadView } from "@/components/dashboard/knowledge-artifact";
 import { getSupabase } from "@/lib/supabase";
 import { getArtifactVersion, type ArtifactVersion } from "@/lib/resources-api";
+import { recordArtifactUse } from "@/lib/recent-artifacts";
 
 export default function PrivateDocument() {
   const { artifactId, versionId } = useParams<{ artifactId: string; versionId: string }>();
@@ -24,7 +25,12 @@ export default function PrivateDocument() {
         if (!session) { setError("Sign in to open this document."); return; }
         setError(null);
         void getArtifactVersion(session.access_token, artifactId, versionId)
-          .then((result) => { if (active && current === requestId) setVersion(result); })
+          .then((result) => {
+            if (active && current === requestId) {
+              setVersion(result);
+              recordArtifactUse(session.access_token, result.artifact_id);
+            }
+          })
           .catch(() => { if (active && current === requestId) setError("Could not open this document. Check your account and try again."); });
       });
       return () => { active = false; subscription.unsubscribe(); };

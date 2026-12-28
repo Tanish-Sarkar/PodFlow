@@ -40,3 +40,21 @@ def test_projection_carries_pinned_version_and_source_provenance():
     assert clip.citations[0].source_title == "Process model"
     assert clip.citations[0].excerpt == "Each process has a private address space."
     assert clip.citations[0].locators == ({"kind": "page", "page": 4},)
+
+
+def test_projection_discards_blocks_citing_browser_checks():
+    content = KnowledgeArtifactContent.model_validate({
+        "schema_version": "1.0", "title": "Study", "summary": "Summary.",
+        "evidence_assessment": "sufficient", "sections": [],
+        "key_findings": [{"text": "This concerns browser verification.", "references": [{
+            "passage_id": "p-1", "resource_id": str(uuid.uuid4()),
+            "resource_version_id": str(uuid.uuid4()), "source_title": "Study",
+            "source_url": "https://example.test/",
+            "excerpt": "A quick browser check, then you're on your way. "
+                       "This is a measure against bots and malicious requests. "
+                       "Your browser is given a calculation task.",
+            "locators": [],
+        }]}],
+        "relationships": [], "open_questions": [], "limitations": [], "sources": [],
+    })
+    assert project_artifact(content, str(uuid.uuid4())) == ()

@@ -62,6 +62,38 @@ Insufficient evidence is represented as an insufficient answer, with no fabricat
 
 ## Provider configuration and quota behavior
 
+### Local model prototype
+
+The backend keeps its existing cloud behavior by default. To use local inference, start Ollama on
+the same machine as FastAPI and make sure `ollama list` shows `qwen3:1.7b` and
+`nomic-embed-text`. Pull either model if it is missing. For an Ollama server that cannot call
+Ollama Cloud, start it with `OLLAMA_NO_CLOUD=1`.
+
+From `backend/` in PowerShell:
+
+```powershell
+$env:AI_BACKEND = 'ollama'
+$env:KNOWLEDGE_GENERATION_TIMEOUT_SECONDS = '90'
+uv run --locked uvicorn podflow.api.app:create_app --factory --reload
+```
+
+You can also set `AI_BACKEND=ollama` in `backend/.env`. The default local setup uses Qwen for
+artifact generation, evidence scoring, and chat answers. Nomic creates the embeddings. The
+backend connects to `127.0.0.1:11434` and keeps local vectors separate from Gemini vectors in
+the same cache. Failed local model calls are reported as failures so they can be counted in
+evaluation. Set `AI_BACKEND=cloud` to switch back to Groq and Gemini.
+
+Start with a short webpage and a small PDF with selectable text. The 4,096-token Qwen context
+must fit the instructions, evidence, and answer. When selected sources do not fit one local
+prompt, PodFlow generates sections in bounded batches, then saves them together with their
+source citations. If a batch has no usable model output, its cited source excerpts are
+kept in the brief. Long runs can take several minutes. Hugging Face Space landing pages are
+resolved to the Space's verified public embed for extraction. Re-extract and regenerate
+an artifact if it was created from the landing page text. The existing Supabase setup is
+still needed for sign-in, the database, and file storage.
+
+### Cloud providers
+
 Provider credentials are server-side settings in `backend/.env`; use `backend/.env.example` as the variable-name reference. Never place these keys in a `NEXT_PUBLIC_*` variable or commit an actual `.env` file.
 
 | Work | Provider/model | Current setting |
@@ -86,6 +118,10 @@ Groq errors are similarly mapped to safe provider failure codes. Both providers 
 
 ## Database changes for chat
 
+Artifact deletion requires Alembic revision `0012_artifact_deletion.py`. Deleting an
+artifact removes its versions, shares, chat attachments and citation records through
+database cascades. Chat message text and the original resources remain.
+
 The durable turn/citation schema is introduced by Alembic revision `0010_durable_chat_turns.py` (`d410d42f01ac`). Revision `0011_artifact_evidence_embeddings.py` (`5b2f21cd8a41`, current head) adds the text-hash/model/dimension keyed vector cache and the assistant retrieval-mode field. The cache table uses owner-scoped RLS and runtime-role grants. It stores request idempotency, turn status/attempt information, saved artifact-version scope, assistant-question linkage, and citation snapshots. Citation rows are constrained to the artifact versions pinned on their message. Existing legacy messages are retained as unanswered records rather than silently presented as model answers.
 
 The migration has been checked as the single Alembic head. It has not been applied to a shared or production database as part of this implementation.
@@ -97,12 +133,35 @@ The migration has been checked as the single Alembic head. It has not been appli
 | List saved artifacts | `GET /api/v1/artifacts` |
 | List versions of an artifact | `GET /api/v1/artifacts/{artifact_id}/versions` |
 | List/create conversations | `GET` / `POST /api/v1/conversations` |
+| Rename a conversation | `PUT /api/v1/conversations/{conversation_id}/title` |
 | Read conversation and historical turns | `GET /api/v1/conversations/{conversation_id}` |
 | Replace/clear attachments | `PUT /api/v1/conversations/{conversation_id}/attachments` with `{ "artifact_version_ids": ["..."] }` |
 | Ask a question | `POST /api/v1/conversations/{conversation_id}/messages` with `{ "request_id": "...", "content": "..." }` |
 | Retry a failed question | `POST /api/v1/conversations/{conversation_id}/messages/{message_id}/retry` |
 
 The question response includes the saved user question and the assistant answer (or failure status). Conversation reads include per-message pinned version IDs and citations. The frontend API types and request helpers are in `frontend/src/lib/resources-api.ts`.
+
+## Backend logs
+
+The backend writes one JSON record per application event. Each record has a timestamp, level,
+event name, trace ID, a pseudonymous actor ID when a session has been verified, and a
+`data` object. The response includes the same trace ID in `X-Trace-ID`. Search for that
+ID to follow a single request or by resource, run, artifact version, or message ID to follow
+work across requests. Sign-in happens in Supabase. The backend logs when it first sees a
+verified session on a request.
+
+Use `LOG_LEVEL=DEBUG` for preparation steps, probe and fetch responses, embedding cache
+counts, and retrieval decisions. Errors include safe failure codes where available and a stack
+with file names, functions, and line numbers. The logs keep host names and target fingerprints
+for external URLs. They omit URL paths and queries, credentials, exception messages, document
+text, prompts, model replies, and embedding vectors.
+
+To see these events without Uvicorn's access lines, start the backend from `backend/`:
+
+```powershell
+$env:LOG_LEVEL = 'DEBUG'
+uv run --locked uvicorn podflow.api.app:create_app --factory --reload --no-access-log
+```
 
 ## Run and verify locally
 

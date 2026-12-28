@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
+from podflow.extraction.challenge import is_browser_verification_text
 from podflow.knowledge.document import ArtifactDocument, build_document
 from podflow.schemas.knowledge_artifact import KnowledgeArtifactContent
 
@@ -47,7 +48,7 @@ def project_artifact(
             for number in block.citation_numbers
             for reference in [document.citations[number - 1].reference]
         )
-        if not citations:
+        if not citations or any(is_browser_verification_text(c.excerpt) for c in citations):
             continue
         clips.append(
             EvidenceClip(

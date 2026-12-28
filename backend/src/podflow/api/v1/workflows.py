@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import logging
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from sqlalchemy.orm import aliased
 
 from podflow.api.dependencies.auth import get_current_user, get_verified_subject
 from podflow.chat.turns import accept_question, process_chat_turn, retry_question
+from podflow.core.event_log import event, failure, step, url_fields
 from podflow.knowledge.document import build_document, document_snapshot
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
@@ -41,6 +43,7 @@ from podflow.schemas.database import (
     ConversationAttachmentsUpdate,
     ConversationCreate,
     ConversationRead,
+    ConversationTitleUpdate,
     PresentationCreate,
     PresentationRead,
     PresentationShareIssued,
@@ -135,6 +138,7 @@ async def _insert_url_resource(
 
 @private_router.get("/auth/me", response_model=ProfileRead)
 async def profile_me(user: UserProfile = Depends(get_current_user)) -> ProfileRead:
+    event("auth.profile.requested")
     return ProfileRead.model_validate(user)
 
 
@@ -152,6 +156,7 @@ async def create_resource(
         raise HTTPException(422, "Invalid URL") from exc
     existing = await _resource_for_url(db, user.auth_user_id, url)
     if existing:
+        event("resource.url.reused", resource_id=existing.id, **url_fields(url))
         return existing
     try:
         title = await check_url_available(url)
@@ -159,7 +164,9 @@ async def create_resource(
         if exc.code != "site_challenge":
             raise HTTPException(422, f"URL unavailable: {exc.code}") from exc
         title = await search_indexed_title(url)
-    resource, _ = await _insert_url_resource(db, user.auth_user_id, url, title)
+    resource, created = await _insert_url_resource(db, user.auth_user_id, url, title)
+    event("resource.url.prepared", resource_id=resource.id, created=created,
+          title_found=title is not None, **url_fields(url))
     return resource
 
 
@@ -179,6 +186,7 @@ async def create_resources_batch(
     if not lines or len(lines) > _MAX_RESOURCE_LINES:
         raise HTTPException(422, "Provide between 1 and 25 nonblank URL lines")
 
+    event("resource.batch.started", line_count=len(lines))
     normalized: dict[int, str] = {}
     outcomes: dict[int, ResourceBatchItem] = {}
     first_line_by_url: dict[str, int] = {}
@@ -271,6 +279,13 @@ async def create_resources_batch(
             first = outcomes.get(outcome.duplicate_of_line or -1)
             if first and first.resource:
                 outcomes[line_number] = outcome.model_copy(update={"resource": first.resource})
+    counts: dict[str, int] = {}
+    for number, outcome in outcomes.items():
+        counts[outcome.status] = counts.get(outcome.status, 0) + 1
+        event("resource.batch.item", level=logging.DEBUG, line=number, outcome=outcome.status,
+              failure_code=outcome.error_code,
+              resource_id=outcome.resource.id if outcome.resource else None)
+    event("resource.batch.prepared", counts=counts)
     return ResourceBatchRead(results=[outcomes[number] for number, _ in lines])
 
 
@@ -285,15 +300,23 @@ async def upload_resource(
         data.extend(chunk)
         if len(data) > 10 * 1024 * 1024:
             raise HTTPException(413, "File exceeds the 10 MB limit")
-    content_type = validate_upload(filename, bytes(data))
+    with step("resource.upload.validate", bytes_received=len(data)) as fields:
+        content_type = validate_upload(filename, bytes(data))
+        fields["content_type"] = content_type
     digest = hashlib.sha256(data).hexdigest()
     async with owner_transaction(owner_id) as db:
         operation = await reserve_upload(db, owner_id, digest, len(data))
         operation_id, path = operation.id, operation.storage_path
+    event("resource.upload.reserved", operation_id=operation_id, bytes_received=len(data),
+          content_type=content_type)
     token = request.headers.get("authorization", "")
     try:
         await storage_request("POST", path, token, bytes(data), content_type)
     except HTTPException as upload_error:
+        event(
+            "resource.upload.verify_after_error", level=logging.WARNING,
+            operation_id=operation_id, status_code=upload_error.status_code,
+        )
         try:
             stored = await storage_request("GET", path, token)
         except HTTPException:
@@ -307,6 +330,7 @@ async def upload_resource(
     async with owner_transaction(owner_id) as db:
         resource = await finalize_upload(db, owner_id, operation_id, digest, filename)
         output = ResourceRead.model_validate(resource)
+    event("resource.upload.saved", resource_id=output.id, operation_id=operation_id)
     return output
 
 
@@ -321,13 +345,17 @@ async def delete_resource(
         operation_id = operation.id if operation else None
         path = operation.storage_path if operation and operation.status == "pending" else None
     if path is None:
+        event("resource.delete.record_removed", resource_id=resource_id)
         return
     try:
         await storage_request("DELETE", path, request.headers.get("authorization", ""))
-    except HTTPException:
+    except HTTPException as exc:
+        failure("resource.delete.storage_pending", exc, resource_id=resource_id,
+                operation_id=operation_id, status_code=exc.status_code)
         return
     async with owner_transaction(owner_id) as db:
         await complete_deletion(db, owner_id, operation_id)
+    event("resource.delete.completed", resource_id=resource_id, operation_id=operation_id)
 
 
 @private_router.get("/resources", response_model=list[ResourceRead])
@@ -416,7 +444,7 @@ async def list_artifacts(
             & (latest_versions.c.version_rank == 1),
         )
         .where(KnowledgeArtifact.owner_id == user.auth_user_id)
-        .order_by(KnowledgeArtifact.updated_at.desc())
+        .order_by(KnowledgeArtifact.updated_at.desc(), KnowledgeArtifact.id.desc())
         .limit(limit)
         .offset(offset)
     )
@@ -459,6 +487,21 @@ async def get_artifact(
         lifecycle_status=artifact.lifecycle_status,
         latest_version=ArtifactVersionRead.model_validate(version) if version else None,
     )
+
+
+@private_router.delete("/artifacts/{artifact_id}", status_code=204)
+async def delete_artifact(
+    artifact_id: uuid.UUID,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    result = await db.execute(
+        delete(KnowledgeArtifact).where(
+            KnowledgeArtifact.id == artifact_id,
+            KnowledgeArtifact.owner_id == user.auth_user_id,
+        ).returning(KnowledgeArtifact.id)
+    )
+    _not_found(result.scalar_one_or_none(), "Artifact")
 
 
 @private_router.post("/artifacts", response_model=ArtifactRead, status_code=201)
@@ -628,6 +671,34 @@ async def list_conversations(
     return output
 
 
+@private_router.delete("/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(
+    conversation_id: uuid.UUID,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    result = await db.execute(
+        delete(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.owner_id == user.auth_user_id,
+        ).returning(Conversation.id)
+    )
+    _not_found(result.scalar_one_or_none(), "Conversation")
+
+
+@private_router.put("/conversations/{conversation_id}/title", response_model=ConversationRead)
+async def rename_conversation(
+    conversation_id: uuid.UUID,
+    body: ConversationTitleUpdate,
+    user: UserProfile = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ConversationRead:
+    conversation = await _owned_conversation(db, conversation_id, user.auth_user_id)
+    conversation.title = body.title
+    await db.flush()
+    return await get_conversation(conversation_id, user, db)
+
+
 @private_router.post(
     "/conversations/{conversation_id}/messages", response_model=ChatTurnRead
 )
@@ -639,6 +710,8 @@ async def create_user_message(
     accepted = await accept_question(
         user.auth_user_id, conversation_id, body.request_id, body.content
     )
+    event("chat.question.accepted", conversation_id=conversation_id,
+          message_id=accepted.message_id, status=accepted.status)
     if accepted.status == "pending":
         await process_chat_turn(user.auth_user_id, conversation_id, accepted.message_id)
     return await _chat_turn_read(user.auth_user_id, conversation_id, accepted.message_id)
@@ -654,6 +727,8 @@ async def retry_chat_message(
     user: UserProfile = Depends(get_current_user),
 ) -> ChatTurnRead:
     accepted = await retry_question(user.auth_user_id, conversation_id, message_id)
+    event("chat.question.retry", conversation_id=conversation_id,
+          message_id=accepted.message_id, status=accepted.status)
     if accepted.status == "pending":
         await process_chat_turn(user.auth_user_id, conversation_id, accepted.message_id)
     return await _chat_turn_read(user.auth_user_id, conversation_id, accepted.message_id)
@@ -785,6 +860,8 @@ async def replace_conversation_attachments(
         for version_id in ids
     )
     await db.flush()
+    event("chat.attachments.prepared", conversation_id=conversation.id,
+          artifact_version_ids=body.artifact_version_ids)
     return await get_conversation(conversation.id, user, db)
 
 

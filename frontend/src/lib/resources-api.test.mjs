@@ -77,6 +77,16 @@ describe("resource API client", () => {
     expect(requestInit.headers.Authorization).toBe("Bearer token");
   });
 
+  it("loads every page of saved artifacts", async () => {
+    const urls = [];
+    const artifacts = await listArtifacts("token", async (url) => {
+      urls.push(String(url));
+      return jsonResponse(urls.length === 1 ? Array.from({ length: 100 }, (_, id) => ({ id })) : [{ id: 100 }]);
+    });
+    expect(artifacts).toHaveLength(101);
+    expect(urls[1]).toContain("offset=100");
+  });
+
   it("pins conversation versions, sends one idempotent question, and retries the same turn", async () => {
     const calls = [];
     const response = { question: { id: "question-1", status: "answered" }, answer: { id: "answer-1" } };

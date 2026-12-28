@@ -3,32 +3,18 @@ import { EvidenceTarget } from "./citations";
 import { SourceKindIcon } from "./icons";
 import type { SampleSource } from "./sample-content";
 
-/**
- * A source/evidence card. In the hero rail it flows toward the artifact
- * (`flowIndex` set, excerpt clamped); in the editorial sections it shows the
- * full cited passage.
- */
 export function SourceCard({
   source,
   flowIndex,
-  clampExcerpt = false,
-  hideExcerptWhenNarrow = false,
-  className = "",
 }: {
   source: SampleSource;
-  flowIndex?: number;
-  clampExcerpt?: boolean;
-  /** Drop the excerpt below the nearest `@xl` container width (title, number and locator remain). */
-  hideExcerptWhenNarrow?: boolean;
-  className?: string;
+  flowIndex: number;
 }) {
-  const isFlowing = flowIndex !== undefined;
-
   return (
     <EvidenceTarget
       n={source.n}
-      className={`${isFlowing ? "flow-card" : ""} rounded-lg border border-line bg-surface p-3 ${className}`}
-      style={isFlowing ? ({ "--flow-i": flowIndex } as CSSProperties) : undefined}
+      className="flow-card h-full rounded-lg border border-line bg-surface p-3"
+      style={{ "--flow-i": flowIndex } as CSSProperties}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-body">
@@ -44,11 +30,7 @@ export function SourceCard({
       </div>
       <p className="mt-2 text-[13px] leading-snug font-medium text-ink">{source.title}</p>
       <p className="mt-1 font-mono text-xs text-muted">{source.locator}</p>
-      <blockquote
-        className={`mt-2 border-l-2 border-line pl-2 text-xs leading-relaxed text-body ${
-          clampExcerpt ? "line-clamp-2" : ""
-        } ${hideExcerptWhenNarrow ? "max-@xl:hidden" : ""}`}
-      >
+      <blockquote className="mt-2 line-clamp-2 border-l-2 border-line pl-2 text-xs leading-relaxed text-body">
         &ldquo;{source.excerpt}&rdquo;
       </blockquote>
     </EvidenceTarget>

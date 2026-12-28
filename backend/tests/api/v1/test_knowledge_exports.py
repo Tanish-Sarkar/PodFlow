@@ -1,12 +1,15 @@
 import io
 import uuid
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import pytest
 from docx import Document
 from fastapi.testclient import TestClient
 
 from podflow.api.app import create_app
-from podflow.api.dependencies.auth import get_current_user
+from podflow.api.dependencies.auth import get_current_user, get_verified_subject
+from podflow.api.v1 import knowledge_exports
 from podflow.persistence.db.session import get_db
 
 
@@ -16,6 +19,44 @@ class Result:
 
     def scalar_one_or_none(self):
         return self.value
+
+
+@pytest.mark.parametrize(
+    ("stored_version", "status", "detail"),
+    [
+        (None, 404, "Artifact version not found"),
+        (SimpleNamespace(content={}), 409, "Artifact version cannot be exported as PDF"),
+    ],
+)
+def test_pdf_export_rejects_unavailable_versions_before_conversion(
+    monkeypatch, stored_version, status, detail
+):
+    owner_id, artifact_id, version_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    class FakeDb:
+        async def execute(self, statement):
+            assert "knowledge_artifacts.owner_id" in str(statement)
+            assert set(statement.compile().params.values()) == {owner_id, artifact_id, version_id}
+            return Result(stored_version)
+
+    @asynccontextmanager
+    async def fake_transaction(subject):
+        assert subject == owner_id
+        yield FakeDb()
+
+    async def unexpected_conversion(*_args):
+        pytest.fail("An unavailable version must never be sent to the PDF converter")
+
+    monkeypatch.setattr(knowledge_exports, "owner_transaction", fake_transaction)
+    monkeypatch.setattr(knowledge_exports, "convert_docx_to_pdf", unexpected_conversion)
+    app = create_app()
+    app.dependency_overrides[get_verified_subject] = lambda: owner_id
+    response = TestClient(app).get(
+        f"/api/v1/artifacts/{artifact_id}/versions/{version_id}/export/pdf"
+    )
+
+    assert response.status_code == status
+    assert response.json() == {"detail": detail}
 
 
 def test_markdown_export_requires_authentication():

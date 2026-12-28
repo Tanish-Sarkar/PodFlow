@@ -1,5 +1,7 @@
 """Render one immutable knowledge artifact version as cited Markdown."""
 
+from itertools import groupby
+
 from podflow.knowledge.document import build_document
 from podflow.schemas.knowledge_artifact import (
     ArtifactReference,
@@ -32,42 +34,34 @@ def _locator_text(reference: ArtifactReference) -> str:
 def render_markdown(content: KnowledgeArtifactContent) -> str:
     """Export the structured artifact and exact references without re-generating content."""
     document = build_document(content)
-    references = {item.reference.passage_id: item for item in document.citations}
-
-    def markers(items: list[ArtifactReference]) -> str:
-        ids = []
-        for item in items:
-            ids.append(f"[{references[item.passage_id].number}]")
-        return " ".join(dict.fromkeys(ids))
-
+    headings = {
+        "finding": "Key findings",
+        "section": "Detailed knowledge",
+        "relationship": "Relationships",
+        "open_question": "Open questions",
+        "limitation": "Limitations",
+    }
     blocks = [
-        f"# {content.title}",
-        content.summary,
-        f"Evidence assessment: **{content.evidence_assessment}**",
+        f"# {document.title}",
+        document.summary,
+        f"Evidence assessment: **{document.evidence_assessment}**",
     ]
-    if content.key_findings:
-        blocks.append("## Key findings\n\n" + "\n".join(
-            f"- {item.text} {markers(item.references)}" for item in content.key_findings
-        ))
-    if content.sections:
-        blocks.append("## Detailed knowledge")
-        for section in content.sections:
-            blocks.append(
-                f"### {section.heading}\n\n{section.content} {markers(section.references)}"
-            )
-    if content.relationships:
-        blocks.append("## Relationships\n\n" + "\n".join(
-            f"- {item.text} {markers(item.references)}" for item in content.relationships
-        ))
-    if content.open_questions:
-        blocks.append("## Open questions\n\n" + "\n".join(
-            f"- {item}" for item in content.open_questions
-        ))
-    if content.limitations:
-        blocks.append("## Limitations\n\n" + "\n".join(
-            f"- {item}" for item in content.limitations
-        ))
-    if references:
+    for kind, items in groupby(document.blocks, key=lambda block: block.kind):
+        heading = f"## {headings[kind]}"
+        if kind == "section":
+            blocks.append(heading)
+            for item in items:
+                markers = " ".join(f"[{number}]" for number in item.citation_numbers)
+                blocks.append(f"### {item.heading}\n\n{item.text} {markers}")
+        else:
+            lines = []
+            for item in items:
+                line = f"- {item.text}"
+                if item.citation_numbers:
+                    line += " " + " ".join(f"[{number}]" for number in item.citation_numbers)
+                lines.append(line)
+            blocks.append(heading + "\n\n" + "\n".join(lines))
+    if document.citations:
         source_blocks = []
         for citation in document.citations:
             index, reference = citation.number, citation.reference

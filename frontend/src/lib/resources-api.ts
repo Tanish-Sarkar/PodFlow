@@ -266,6 +266,7 @@ async function request<T>(
       pinned_artifact_unavailable: "A pinned artifact version is unavailable. Update attachments and retry.",
       artifact_evidence_limit_exceeded: "These artifacts contain too much evidence for one question. Detach an artifact and retry.",
       source_not_extracted: "Extract text for each selected resource before creating Knowledge.",
+      browser_verification_required: "A selected source contains a browser verification page. Upload an accessible copy and extract it first.",
       input_size_limit: "These sources exceed the input limit. Select fewer resources and retry.",
       source_count_limit: "Select no more than 10 extracted resources.",
       provider_not_configured: "Knowledge generation is not configured yet.",
@@ -300,8 +301,17 @@ async function request<T>(
   }
 }
 
-export function listArtifacts(accessToken: string, fetcher?: Fetcher): Promise<KnowledgeArtifact[]> {
-  return request<KnowledgeArtifact[]>("/artifacts?limit=100", accessToken, {}, fetcher);
+export async function listArtifacts(accessToken: string, fetcher?: Fetcher): Promise<KnowledgeArtifact[]> {
+  const artifacts: KnowledgeArtifact[] = [];
+  for (let offset = 0; ; offset += 100) {
+    const page = await request<KnowledgeArtifact[]>(`/artifacts?limit=100&offset=${offset}`, accessToken, {}, fetcher);
+    artifacts.push(...page);
+    if (page.length < 100) return artifacts;
+  }
+}
+
+export function deleteArtifact(accessToken: string, artifactId: string): Promise<void> {
+  return request(`/artifacts/${encodeURIComponent(artifactId)}`, accessToken, { method: "DELETE" });
 }
 
 export function getArtifactVersion(accessToken: string, artifactId: string, versionId: string): Promise<ArtifactVersion> {
@@ -318,6 +328,16 @@ export function listArtifactVersions(
 
 export function listChatConversations(accessToken: string): Promise<ChatConversation[]> {
   return request("/conversations?limit=100", accessToken);
+}
+
+export function renameChatConversation(accessToken: string, id: string, title: string): Promise<ChatConversation> {
+  return request(`/conversations/${encodeURIComponent(id)}/title`, accessToken, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }),
+  });
+}
+
+export function deleteChatConversation(accessToken: string, id: string): Promise<void> {
+  return request(`/conversations/${encodeURIComponent(id)}`, accessToken, { method: "DELETE" });
 }
 
 export function createChatConversation(

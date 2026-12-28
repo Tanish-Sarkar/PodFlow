@@ -9,8 +9,9 @@ from importlib.metadata import version
 from fastapi import HTTPException
 from sqlalchemy import text
 
+from podflow.core.event_log import event, failure, step
 from podflow.extraction.docx_parser import extract_docx
-from podflow.extraction.html_parser import extract_html_text
+from podflow.extraction.html_parser import extract_html_text, hugging_face_space_embed
 from podflow.extraction.pdf_parser import extract_pdf
 from podflow.extraction.service import (
     MAX_TEXT_BYTES,
@@ -19,7 +20,7 @@ from podflow.extraction.service import (
     fail_extraction,
 )
 from podflow.persistence.db.session import async_session_maker, set_rls_user
-from podflow.security.html_fetch import FetchFailure, fetch_html
+from podflow.security.html_fetch import FetchedHtml, FetchFailure, fetch_html
 from podflow.security.upload_storage import storage_request
 
 _parser_slots = asyncio.Semaphore(2)
@@ -29,6 +30,14 @@ _parse_timeout = 10
 
 async def _parse(body: bytes, url: str) -> str | None:
     return await _run_parser(extract_html_text, body, url)
+
+
+async def fetch_source_html(url: str) -> FetchedHtml:
+    page = await fetch_html(url)
+    embed_url = hugging_face_space_embed(page.body, page.final_url)
+    if embed_url:
+        return await fetch_html(embed_url)
+    return page
 
 
 async def _run_parser(parser, *args):
@@ -85,6 +94,8 @@ async def execute_extraction(
     source_hash: str | None = None, authorization: str = "",
 ) -> None:
     """Fetch and parse, then persist success or a safe failure in a new transaction."""
+    trace = {"run_id": run_id, "resource_id": resource_id}
+    event("extraction.run.started", source_kind="upload" if storage_path else "web", **trace)
     try:
         if storage_path is not None:
             try:
@@ -93,10 +104,12 @@ async def execute_extraction(
                 raise ExtractionError("storage_unavailable") from exc
             if body is None or hashlib.sha256(body).hexdigest() != source_hash:
                 raise ExtractionError("source_hash_mismatch")
+            event("extraction.upload.verified", source_bytes=len(body), **trace)
             if source_name and source_name.lower().endswith(".pdf"):
-                extracted, locators, textless_pages, truncated = await _run_parser(
-                    extract_pdf, body
-                )
+                with step("extraction.parse", parser="pypdf", **trace):
+                    extracted, locators, textless_pages, truncated = await _run_parser(
+                        extract_pdf, body
+                    )
                 metadata = {
                     "source_name": source_name,
                     "storage_path": storage_path,
@@ -109,7 +122,8 @@ async def execute_extraction(
                     "textless_pages": textless_pages,
                 }
             elif source_name and source_name.lower().endswith(".docx"):
-                extracted, locators, truncated = await _run_parser(extract_docx, body)
+                with step("extraction.parse", parser="python-docx", **trace):
+                    extracted, locators, truncated = await _run_parser(extract_docx, body)
                 metadata = {
                     "source_name": source_name,
                     "storage_path": storage_path,
@@ -140,9 +154,10 @@ async def execute_extraction(
         else:
             if submitted_url is None:
                 raise ExtractionError("unsupported_source")
-            page = await fetch_html(submitted_url)
+            page = await fetch_source_html(submitted_url)
             body = page.body
-            extracted = await _parse(body, page.final_url)
+            with step("extraction.parse", parser="trafilatura", **trace):
+                extracted = await _parse(body, page.final_url)
             if not extracted:
                 raise ExtractionError("no_readable_text")
             extracted, truncated = _bounded_text(extracted)
@@ -158,16 +173,20 @@ async def execute_extraction(
                 "locators": _text_locators(extracted),
             }
         fetched_at = datetime.now(UTC)
-        async with async_session_maker() as db:
-            async with db.begin():
-                await db.execute(text("SELECT set_config('role', 'podflow_runtime', true)"))
-                await set_rls_user(db, owner_id)
-                await complete_extraction(
-                    db, owner_id, resource_id, run_id, extracted, metadata,
-                    hashlib.sha256(body).hexdigest(), fetched_at,
-                )
+        event("extraction.parsed", parser=metadata["parser"], text_chars=len(extracted),
+              locator_count=len(metadata["locators"]), truncated=metadata["truncated"], **trace)
+        with step("extraction.persist", **trace):
+            async with async_session_maker() as db:
+                async with db.begin():
+                    await db.execute(text("SELECT set_config('role', 'podflow_runtime', true)"))
+                    await set_rls_user(db, owner_id)
+                    await complete_extraction(
+                        db, owner_id, resource_id, run_id, extracted, metadata,
+                        hashlib.sha256(body).hexdigest(), fetched_at,
+                    )
     except (FetchFailure, ExtractionError, TimeoutError) as exc:
         code = "parser_timeout" if isinstance(exc, TimeoutError) else exc.code
+        failure("extraction.run.failed", exc, failure_code=code, **trace)
         if code in {"attempt_expired", "resource_not_found"}:
             return
         async with async_session_maker() as db:
@@ -176,6 +195,6 @@ async def execute_extraction(
                 await set_rls_user(db, owner_id)
                 try:
                     await fail_extraction(db, owner_id, resource_id, run_id, code)
-                except ExtractionError as failure:
-                    if failure.code not in {"attempt_expired", "resource_not_found"}:
+                except ExtractionError as record_error:
+                    if record_error.code not in {"attempt_expired", "resource_not_found"}:
                         raise
