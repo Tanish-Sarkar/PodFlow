@@ -5,7 +5,7 @@ PodFlow is a knowledge workspace that turns saved resources into reusable, versi
 ## Current repository status
 
 - **Implemented:** Next.js dashboard and FastAPI workflows for authenticated resources, extraction, versioned knowledge artifacts, private conversations with multiple pinned artifact versions, hybrid evidence retrieval, cited answers, and artifact exports/shares.
-- **Implemented for chat:** artifact evidence embeddings are persisted in a versioned cache and reused for hybrid retrieval. Global vector search, direct resource attachments, public chat links, connectors, and agentic multi-pass retrieval remain out of scope. Presentation and newsletter capabilities remain separate work.
+- **Implemented for chat:** artifact evidence embeddings are persisted in a versioned cache and reused for hybrid retrieval. Chat uses bounded retrieval retries and can search the pinned artifact saved sources or safely fetch linked webpages when evidence is weak. Global vector search, direct resource attachments, public chat links, and connectors remain out of scope. Presentation and newsletter capabilities remain separate work.
 - **Database deployment:** the repository contains Alembic migrations, but the configured remote database has not been migrated as part of this work.
 
 See [Application Implementation](APPLICATION_IMPLEMENTATION.md) for the current end-to-end architecture, API flow, model configuration, operational limits, and verification notes. The intended broader product and architecture are described separately in [the master specification](docs/00_PodFlow_V2_Master_Specification.md).
@@ -50,3 +50,5 @@ Before review, run `bun run lint`, `bun run typecheck`, and `bun run build`. For
 ## Documentation and agent skills
 
 Start at [the documentation index](docs/README.md), which identifies the source of truth for product vision, current implementation, API/schema planning, and procedures. Reusable engineering instructions are indexed in [engineering skills](.agents/skills/README.md).
+
+Chat evidence support uses the configurable `CHAT_EVIDENCE_THRESHOLD` rubric (default `0.7`, range `0` to `1`); the score is not a probability. Retrieval logs contain the path, scores, retry count, and fallback outcome, without question or source text. Source fallback searches saved extraction text and makes at most two safe live webpage fetches; live citations are labelled. The model-based support assessment can still make mistakes.
