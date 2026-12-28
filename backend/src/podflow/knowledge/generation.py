@@ -6,6 +6,7 @@ import logging
 from dataclasses import replace
 
 from podflow.core.event_log import event, step
+from podflow.extraction.challenge import is_browser_verification_text
 from podflow.extraction.passages import EvidencePassage, passages_as_markdown
 from podflow.knowledge.provider import KnowledgeProvider
 from podflow.knowledge.validation import (
@@ -88,6 +89,8 @@ def snapshots_from_versions(records: list[tuple]) -> list[SourceSnapshot]:
     for resource, version in records:
         if not isinstance(version, ResourceVersion) or not version.extracted_text:
             raise GenerationLimitExceeded("source_not_extracted")
+        if resource.kind == "url" and is_browser_verification_text(version.extracted_text):
+            raise GenerationLimitExceeded("browser_verification_required")
         metadata = version.source_metadata if isinstance(version.source_metadata, dict) else {}
         passage_list = group_evidence_passages(str(version.id), version.extracted_text, metadata)
         if not passage_list:

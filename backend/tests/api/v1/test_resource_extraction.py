@@ -2,11 +2,48 @@ import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 
 from podflow.api.app import create_app
 from podflow.api.dependencies.auth import get_verified_subject
 from podflow.api.v1 import resource_extraction
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_extraction_status_only_advertises_usable_latest_version(monkeypatch, blocked):
+    owner_id, resource_id, run_id, version_id = (uuid.uuid4() for _ in range(4))
+    challenge = (
+        "A quick browser check, then you're on your way. This is a measure against bots "
+        "and malicious requests. Your browser is given a calculation task."
+    )
+    rows = iter([
+        SimpleNamespace(kind="url"),
+        SimpleNamespace(id=run_id, status="succeeded", failure_code=None),
+        SimpleNamespace(id=version_id, extracted_text=challenge if blocked else "Article text."),
+    ])
+
+    class Session:
+        async def execute(self, _statement):
+            row = next(rows)
+            return SimpleNamespace(scalar_one_or_none=lambda: row)
+
+    @asynccontextmanager
+    async def transaction(owner):
+        assert owner == owner_id
+        yield Session()
+
+    app = create_app()
+    app.dependency_overrides[get_verified_subject] = lambda: owner_id
+    monkeypatch.setattr(resource_extraction, "_transaction", transaction)
+    response = TestClient(app).get(f"/api/v1/resources/{resource_id}/extraction")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "failed" if blocked else "succeeded",
+        "failure_code": "browser_verification_required" if blocked else None,
+        "run_id": str(run_id),
+        "version_id": None if blocked else str(version_id),
+    }
 
 
 def test_extraction_routes_require_authentication():

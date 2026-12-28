@@ -14,9 +14,11 @@ from podflow.knowledge.generation import (
     generate_artifact_content,
     generate_batched_artifact,
     plan_artifact_batches,
+    snapshots_from_versions,
 )
 from podflow.knowledge.provider import GroqProvider, ProviderFailure
 from podflow.knowledge.validation import SourceSnapshot
+from podflow.persistence.db.models.knowledge import Resource, ResourceVersion
 
 
 def make_source(text: str) -> SourceSnapshot:
@@ -32,6 +34,18 @@ def make_source(text: str) -> SourceSnapshot:
         source_metadata=metadata,
         passages=tuple(group_evidence_passages(str(version_id), text, metadata)),
     )
+
+
+def test_artifact_generation_rejects_saved_browser_check():
+    source = Resource(id=uuid.uuid4(), kind="url", submitted_url="https://example.com")
+    version = ResourceVersion(
+        id=uuid.uuid4(), resource_id=source.id, version_number=1,
+        extracted_text="A quick browser check, then you're on your way. "
+        "This is a measure against bots and malicious requests. "
+        "Your browser is given a calculation task.",
+    )
+    with pytest.raises(GenerationLimitExceeded, match="browser_verification_required"):
+        snapshots_from_versions([(source, version)])
 
 
 class FakeProvider:

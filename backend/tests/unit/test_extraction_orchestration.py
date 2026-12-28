@@ -92,6 +92,50 @@ def test_unexpected_parser_exception_has_safe_failure_code():
         asyncio.run(orchestration._run_parser(broken, b"body"))
 
 
+def test_web_challenge_records_failure_without_saving_version(monkeypatch):
+    body = (b"<html><body><article><h1>A quick browser check, then you're on your way</h1>"
+            b"<p>This is a measure against bots and malicious requests. Your browser is given "
+            b"a calculation task. You are granted access to the website.</p>"
+            b"</article></body></html>")
+    failures = []
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        @asynccontextmanager
+        async def begin(self):
+            yield
+
+        async def execute(self, statement):
+            pass
+
+    async def fetch(url):
+        return FetchedHtml(url, body)
+
+    async def set_user(*args):
+        pass
+
+    async def failed(_db, _owner, _resource, _run, code):
+        failures.append(code)
+
+    async def unexpected_save(*args):
+        pytest.fail("browser check must not be saved")
+
+    monkeypatch.setattr(orchestration, "fetch_source_html", fetch)
+    monkeypatch.setattr(orchestration, "async_session_maker", Session)
+    monkeypatch.setattr(orchestration, "set_rls_user", set_user)
+    monkeypatch.setattr(orchestration, "fail_extraction", failed)
+    monkeypatch.setattr(orchestration, "complete_extraction", unexpected_save)
+    asyncio.run(orchestration.execute_extraction(
+        uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), "https://example.test/article",
+    ))
+    assert failures == ["browser_verification_required"]
+
+
 def test_markdown_source_is_preserved_with_line_provenance(monkeypatch):
     source = "# Heading\n\nCode: café\n"
     body = source.encode("utf-8")

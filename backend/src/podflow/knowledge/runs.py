@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from podflow.core.config import Settings, get_settings
 from podflow.core.event_log import event, failure, step
+from podflow.extraction.challenge import is_browser_verification_text
 from podflow.knowledge.generation import (
     GenerationLimitExceeded,
     generate_artifact_content,
@@ -170,6 +171,12 @@ async def _owned_sources(
         for resource in resources
     ):
         raise KnowledgeRunError("source_not_extracted")
+    if any(
+        resource.kind == "url"
+        and is_browser_verification_text(latest[resource.id].extracted_text or "")
+        for resource in resources
+    ):
+        raise KnowledgeRunError("browser_verification_required")
     by_id = {resource.id: resource for resource in resources}
     return [(by_id[resource_id], latest[resource_id]) for resource_id in resource_ids]
 

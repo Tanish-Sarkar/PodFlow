@@ -10,6 +10,7 @@ from sqlalchemy import select, text
 
 from podflow.api.dependencies.auth import get_verified_subject
 from podflow.core.event_log import event, failure
+from podflow.extraction.challenge import is_browser_verification_text
 from podflow.extraction.orchestration import execute_extraction
 from podflow.extraction.service import ExtractionError, start_extraction
 from podflow.persistence.db.models.knowledge import ProcessingRun, Resource, ResourceVersion
@@ -54,14 +55,23 @@ async def _status(db, owner_id: uuid.UUID, resource_id: uuid.UUID):
         .limit(1)
     )).scalar_one_or_none()
     state = run.status if run else "not_started"
+    failure_code = run.failure_code if run else None
     if run and state in {"running", "queued"} and (
         run.lease_expires_at is None or run.lease_expires_at <= datetime.now(UTC)
     ):
         state = "interrupted"
+    if (
+        latest and resource.kind == "url"
+        and is_browser_verification_text(latest.extracted_text or "")
+    ):
+        latest = None
+        if state in {"succeeded", "not_started"}:
+            state = "failed"
+            failure_code = "browser_verification_required"
     return {
         "status": state,
         "run_id": str(run.id) if run else None,
-        "failure_code": run.failure_code if run else None,
+        "failure_code": failure_code,
         "version_id": str(latest.id) if latest else None,
     }
 

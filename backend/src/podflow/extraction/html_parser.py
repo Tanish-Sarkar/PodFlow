@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 import trafilatura
 
+from podflow.extraction.challenge import is_browser_verification_text
 from podflow.extraction.service import ExtractionError
 
 _HF_SPACE_PATH = re.compile(r"/spaces/([\w-]+)/([\w-]+)/?", re.ASCII)
@@ -57,4 +58,6 @@ def hugging_face_space_embed(html: bytes, url: str) -> str | None:
 def extract_html_text(html: bytes, url: str) -> str | None:
     """Extract the page body without fetching external content."""
     text = trafilatura.extract(html, url=url, include_comments=False)
+    if text and is_browser_verification_text(text):
+        raise ExtractionError("browser_verification_required")
     return text.strip() or None if text else None
