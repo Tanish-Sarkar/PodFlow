@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, text
 
 from podflow.api.dependencies.auth import get_verified_subject
+from podflow.core.event_log import event, failure
 from podflow.extraction.orchestration import execute_extraction
 from podflow.extraction.service import ExtractionError, start_extraction
 from podflow.persistence.db.models.knowledge import ProcessingRun, Resource, ResourceVersion
@@ -91,7 +92,10 @@ async def extract_resource(
             source_hash = attempt.source_hash
     except ExtractionError as exc:
         status_code = 404 if exc.code == "resource_not_found" else 422
+        failure("extraction.reservation.rejected", exc, resource_id=resource_id,
+                failure_code=exc.code, status_code=status_code)
         raise HTTPException(status_code, exc.code, headers=NO_STORE) from exc
+    event("extraction.run.reserved", resource_id=resource_id, run_id=run_id, started=started)
     if started:
         if storage_path is None:
             await execute_extraction(owner_id, resource_id, run_id, submitted_url)
@@ -105,6 +109,7 @@ async def extract_resource(
         result = await _status(db, owner_id, resource_id)
     if result["status"] in {"queued", "running"}:
         response.status_code = 202
+    event("extraction.run.status", resource_id=resource_id, **result)
     return result
 
 

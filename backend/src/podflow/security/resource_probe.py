@@ -3,11 +3,14 @@
 import asyncio
 import ipaddress
 import json
+import logging
 import re
 import socket
 import ssl
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+
+from podflow.core.event_log import event, step, url_fields
 
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _MAX_REDIRECTS = 3
@@ -182,6 +185,8 @@ async def _request_once(url: str) -> tuple[int, str | None, str | None]:
                 status_code = int(status_line.split(b" ", 2)[1])
             except (IndexError, ValueError) as exc:
                 raise ProbeFailure("invalid_response") from exc
+            event("source.probe.response", level=logging.DEBUG, status_code=status_code,
+                  **url_fields(url))
             used = len(status_line)
             location = None
             content_type = ""
@@ -257,7 +262,16 @@ async def check_url_available(url: str) -> str | None:
     try:
         async with asyncio.timeout(_TIMEOUT_SECONDS):
             for redirects in range(_MAX_REDIRECTS + 1):
-                status_code, location, title = await _request_once(current)
+                with step(
+                    "source.probe", level=logging.INFO, hop=redirects, method="GET",
+                    **url_fields(current),
+                ) as fields:
+                    try:
+                        status_code, location, title = await _request_once(current)
+                    except ProbeFailure as exc:
+                        fields["failure_code"] = exc.code
+                        raise
+                    fields["status_code"] = status_code
                 if status_code in _REDIRECT_STATUSES and location:
                     if redirects == _MAX_REDIRECTS:
                         raise ProbeFailure("too_many_redirects")

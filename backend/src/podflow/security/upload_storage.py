@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -9,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from fastapi import HTTPException
 
 from podflow.core.config import get_settings
+from podflow.core.event_log import step
 
 
 def validate_upload(filename: str, data: bytes) -> str:
@@ -73,6 +75,7 @@ async def storage_request(method: str, path: str, authorization: str,
         try:
             opener = build_opener(ProxyHandler({}), _NoRedirect())
             with opener.open(request, timeout=30) as response:
+                log["upstream_status_code"] = getattr(response, "status", None)
                 if method == "GET":
                     content = response.read(10 * 1024 * 1024 + 1)
                     if len(content) > 10 * 1024 * 1024:
@@ -87,4 +90,13 @@ async def storage_request(method: str, path: str, authorization: str,
         except (HTTPError, URLError, TimeoutError, OSError) as exc:
             raise HTTPException(502, "File storage request failed") from exc
         return None
-    return await asyncio.to_thread(send)
+    with step("storage.request", level=logging.INFO, method=method, bucket="resource-files") as log:
+        try:
+            result = await asyncio.to_thread(send)
+        except HTTPException as exc:
+            log["status_code"] = exc.status_code
+            if isinstance(exc.__cause__, HTTPError):
+                log["upstream_status_code"] = exc.__cause__.code
+            raise
+        log["response_bytes"] = len(result) if result is not None else None
+        return result

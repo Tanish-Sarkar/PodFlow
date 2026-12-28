@@ -3,6 +3,7 @@
 import asyncio
 import email.utils
 import json
+import logging
 import math
 import random
 import re
@@ -15,6 +16,7 @@ from datetime import UTC, datetime
 from pydantic import SecretStr
 
 from podflow.chat.retrieval import MAX_CLIPS, Embedder
+from podflow.core.event_log import event
 
 GEMINI_EMBEDDING_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents"
 MAX_TEXT_CHARS = 12_000
@@ -123,6 +125,9 @@ class GeminiEmbedder(Embedder):
         for attempt in range(MAX_HTTP_RETRIES + 1):
             try:
                 with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:
+                    event("model.http.response", level=logging.DEBUG, provider="gemini",
+                          operation="embed", attempt=attempt + 1,
+                          status_code=getattr(response, "status", None))
                     result = json.load(response)
                 if not isinstance(result, dict):
                     raise EmbeddingFailure("embedding_invalid_response")
@@ -130,6 +135,9 @@ class GeminiEmbedder(Embedder):
             except urllib.error.HTTPError as exc:
                 body = exc.read()
                 error = _provider_error(exc, body)
+                event("model.http.response", level=logging.WARNING, provider="gemini",
+                      operation="embed", attempt=attempt + 1, status_code=exc.code,
+                      failure_code=error.code)
                 if error.code == "embedding_daily_quota_exhausted":
                     raise EmbeddingFailure(error.code) from None
                 if not error.retryable or attempt >= MAX_HTTP_RETRIES:
@@ -144,11 +152,15 @@ class GeminiEmbedder(Embedder):
                         else error.code
                     )
                     raise EmbeddingFailure(code) from None
+                event("model.http.retry", level=logging.DEBUG, provider="gemini",
+                      operation="embed", attempt=attempt + 1, delay_seconds=delay)
                 time.sleep(delay + random.uniform(0, RETRY_JITTER_SECONDS))
             except (TimeoutError, urllib.error.URLError, OSError):
                 if attempt >= MAX_HTTP_RETRIES:
                     raise EmbeddingFailure("embedding_timeout") from None
                 delay = min(2**attempt, MAX_RETRY_DELAY_SECONDS)
+                event("model.http.retry", level=logging.DEBUG, provider="gemini",
+                      operation="embed", attempt=attempt + 1, delay_seconds=delay)
                 time.sleep(delay + random.uniform(0, RETRY_JITTER_SECONDS))
             except (ValueError, TypeError):
                 raise EmbeddingFailure("embedding_invalid_response") from None

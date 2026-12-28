@@ -12,6 +12,7 @@ from podflow.schemas.database import (
     ChatMessageCreate,
     ConversationAttachmentsUpdate,
     ConversationCreate,
+    ConversationTitleUpdate,
     PublicPresentationRead,
     ResourceCreate,
 )
@@ -57,6 +58,20 @@ def test_resource_create_rejects_invalid_kind_url_combinations(payload):
 def test_resource_batch_route_is_authenticated_and_registered():
     operation = create_app().openapi()["paths"]["/api/v1/resources/batch"]["post"]
     assert operation["security"] == [{"HTTPBearer": []}]
+
+
+def test_artifact_delete_requires_authentication():
+    operation = create_app().openapi()["paths"]["/api/v1/artifacts/{artifact_id}"]["delete"]
+    assert operation["security"] == [{"HTTPBearer": []}]
+
+
+def test_chat_rename_requires_authentication_and_a_nonempty_title():
+    paths = create_app().openapi()["paths"]
+    operation = paths["/api/v1/conversations/{conversation_id}/title"]["put"]
+    assert operation["security"] == [{"HTTPBearer": []}]
+    assert ConversationTitleUpdate(title="  Research  ").title == "Research"
+    with pytest.raises(ValidationError):
+        ConversationTitleUpdate(title="   ")
 
 
 @pytest.mark.parametrize(

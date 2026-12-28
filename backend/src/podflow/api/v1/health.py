@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from podflow.core.event_log import failure
 from podflow.persistence.db.session import get_db
 
 router = APIRouter(prefix="/health", tags=["health"])
@@ -29,6 +30,7 @@ async def health_ready(response: Response, db: AsyncSession = Depends(get_db)) -
     try:
         await db.execute(text("SELECT 1"))
         return HealthResponse(status="ok")
-    except Exception:
+    except Exception as exc:
+        failure("health.database.unavailable", exc)
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         return HealthResponse(status="error")

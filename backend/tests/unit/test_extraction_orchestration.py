@@ -1,5 +1,7 @@
 import asyncio
 import hashlib
+import html
+import json
 import uuid
 from contextlib import asynccontextmanager
 
@@ -7,6 +9,33 @@ import pytest
 
 from podflow.extraction import orchestration
 from podflow.extraction.service import ExtractionError
+from podflow.security.html_fetch import FetchedHtml
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_hugging_face_extraction_follows_only_the_matching_space_embed(monkeypatch, valid):
+    landing = "https://huggingface.co/spaces/Example/research-guide"
+    embed = "https://example-research-guide.hf.space/"
+    target = embed if valid else "https://other-research-guide.hf.space/"
+    payload = html.escape(json.dumps({"space": {"iframe": {"embedSrc": target}}}), quote=True)
+    sites = []
+
+    async def fetch(url):
+        sites.append(url)
+        if url == landing:
+            return FetchedHtml(landing, f'<div data-props="{payload}">Loading</div>'.encode())
+        return FetchedHtml(embed, b"<article>Real guide</article>")
+
+    monkeypatch.setattr(orchestration, "fetch_html", fetch)
+    if valid:
+        result = asyncio.run(orchestration.fetch_source_html(landing))
+        assert result.final_url == embed
+        assert result.body == b"<article>Real guide</article>"
+        assert sites == [landing, embed]
+    else:
+        with pytest.raises(ExtractionError, match="space_embed_unavailable"):
+            asyncio.run(orchestration.fetch_source_html(landing))
+        assert sites == [landing]
 
 
 def test_bounded_text_preserves_complete_lines(monkeypatch):

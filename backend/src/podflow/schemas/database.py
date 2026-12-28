@@ -99,6 +99,10 @@ class ConversationAttachmentsUpdate(BaseModel):
     artifact_version_ids: list[uuid.UUID] = Field(max_length=100)
 
 
+class ConversationTitleUpdate(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class ChatMessageCreate(BaseModel):
     role: Literal["user"] = "user"
     request_id: uuid.UUID

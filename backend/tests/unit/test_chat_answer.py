@@ -42,7 +42,7 @@ def test_answer_binds_only_supplied_ids_to_saved_provenance():
     provider = FakeProvider({
         "status": "answered",
         "claims": [{"text": "Processes have isolated address spaces.",
-                    "evidence_ids": ["artifact-version:0"]}],
+                    "evidence_ids": ["E1"]}],
         "explanation": "",
     })
 
@@ -50,6 +50,7 @@ def test_answer_binds_only_supplied_ids_to_saved_provenance():
 
     assert "Processes have isolated address spaces. [1]" == result.content
     citation = result.citations[0]
+    assert citation.evidence_id == "artifact-version:0"
     assert citation.artifact_version_id == "artifact-version"
     assert citation.source_version_id == "source-version"
     assert citation.excerpt == "Each process has a private address space."

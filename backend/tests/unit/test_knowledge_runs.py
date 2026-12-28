@@ -3,6 +3,7 @@ import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import pytest
 from pydantic import SecretStr
 
 from podflow.knowledge import runs
@@ -13,7 +14,8 @@ def reservation():
     return runs.RunReservation(uuid.uuid4(), "running", True, 1)
 
 
-def test_invalid_model_output_fails_the_run_without_publishing(monkeypatch):
+@pytest.mark.parametrize("backend", ["cloud", "ollama"])
+def test_invalid_model_output_fails_the_run_without_publishing(monkeypatch, backend):
     owner_id = uuid.uuid4()
     attempt = reservation()
     marked_failed = []
@@ -39,11 +41,18 @@ def test_invalid_model_output_fails_the_run_without_publishing(monkeypatch):
     monkeypatch.setattr(runs, "owner_transaction", transaction)
     monkeypatch.setattr(runs, "_read_pinned_sources", read_sources)
     monkeypatch.setattr(runs, "generate_artifact_content", generate)
+    monkeypatch.setattr(runs, "plan_artifact_batches", lambda sources, **_kwargs: [sources])
     monkeypatch.setattr(runs, "_mark_failed", mark_failed)
     monkeypatch.setattr(runs, "_publish", lambda *args: published.append(args))
-    monkeypatch.setattr(runs, "GroqProvider", FakeProvider)
+    monkeypatch.setattr(
+        runs, "GroqProvider" if backend == "cloud" else "OllamaProvider", FakeProvider
+    )
     monkeypatch.setattr(runs, "get_settings", lambda: SimpleNamespace(
-        groq_api_key=SecretStr("unit-test-key"),
+        ai_backend=backend,
+        ollama_port=11434,
+        ollama_model_id="qwen3:1.7b",
+        ollama_context_tokens=4096,
+        groq_api_key=SecretStr("unit-test-key") if backend == "cloud" else None,
         knowledge_model_id="openai/gpt-oss-20b",
         knowledge_generation_timeout_seconds=10,
     ))
@@ -84,6 +93,7 @@ def test_provider_failure_is_safe_and_retryable(monkeypatch):
     monkeypatch.setattr(runs, "_mark_failed", mark_failed)
     monkeypatch.setattr(runs, "GroqProvider", FakeProvider)
     monkeypatch.setattr(runs, "get_settings", lambda: SimpleNamespace(
+        ai_backend="cloud",
         groq_api_key=SecretStr("unit-test-key"),
         knowledge_model_id="openai/gpt-oss-20b",
         knowledge_generation_timeout_seconds=10,

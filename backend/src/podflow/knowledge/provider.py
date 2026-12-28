@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+import logging
 import urllib.error
 import urllib.request
 from typing import Protocol
 
 from pydantic import SecretStr
 
+from podflow.core.event_log import event
 from podflow.schemas.knowledge_artifact import GeneratedKnowledge
 
 GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -23,7 +25,9 @@ class ProviderFailure(RuntimeError):
 
 
 class KnowledgeProvider(Protocol):
-    async def generate(self, system_prompt: str, user_prompt: str) -> str: ...
+    async def generate(
+        self, system_prompt: str, user_prompt: str, *, passage_ids: list[str]
+    ) -> str: ...
 
 
 class GroqProvider:
@@ -32,7 +36,9 @@ class GroqProvider:
         self._model = model
         self._timeout_seconds = timeout_seconds
 
-    async def generate(self, system_prompt: str, user_prompt: str) -> str:
+    async def generate(
+        self, system_prompt: str, user_prompt: str, *, passage_ids: list[str]
+    ) -> str:
         return await asyncio.to_thread(self._request, system_prompt, user_prompt)
 
     async def generate_chat(self, system_prompt: str, user_prompt: str, schema: dict) -> str:
@@ -84,8 +90,12 @@ class GroqProvider:
         )
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:
+                event("model.http.response", level=logging.DEBUG, provider="groq",
+                      operation=schema_name, status_code=getattr(response, "status", None))
                 result = json.load(response)
         except urllib.error.HTTPError as exc:
+            event("model.http.response", level=logging.WARNING, provider="groq",
+                  operation=schema_name, status_code=exc.code)
             code = {
                 400: "provider_invalid_request",
                 401: "provider_auth_failed",

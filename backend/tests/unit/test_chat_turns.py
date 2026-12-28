@@ -18,17 +18,60 @@ from podflow.chat.turns import (
 )
 
 
-def test_embedding_outage_uses_keyword_fallback_and_saves_answer(monkeypatch):
+def test_greeting_responds_without_starting_retrieval(monkeypatch):
+    turn = TurnInput(
+        uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), "Hi!", (uuid.uuid4(),), (), (), 1,
+    )
+    saved = []
+
+    async def claim(*_args):
+        return turn
+
+    async def finish(_turn, answer, mode):
+        saved.append((answer, mode))
+
+    def unexpected_settings():
+        pytest.fail("A greeting should not set up model providers")
+
+    monkeypatch.setattr("podflow.chat.turns._claim_turn", claim)
+    monkeypatch.setattr("podflow.chat.turns._finish_success", finish)
+    monkeypatch.setattr("podflow.chat.turns.get_settings", unexpected_settings)
+    asyncio.run(process_chat_turn(turn.owner_id, turn.conversation_id, turn.message_id))
+    assert saved == [
+        (ChatAnswer("answered", "Hi! What would you like to know about your sources?", ()), None)
+    ]
+
+
+@pytest.mark.parametrize("backend", ["cloud", "ollama"])
+def test_chat_uses_configured_models_and_saves_answer(monkeypatch, backend):
     owner_id = uuid.uuid4()
     clip = EvidenceClip(
-        "version:0", "version", "Operating Systems", "finding", None,
+        "version:0",
+        "version",
+        "Operating Systems",
+        "finding",
+        None,
         "Process scheduling selects the next process to run.",
-        (EvidenceCitation("version", "Operating Systems", "source", "Scheduler",
-                          "The scheduler selects the next process.", ()),),
+        (
+            EvidenceCitation(
+                "version",
+                "Operating Systems",
+                "source",
+                "Scheduler",
+                "The scheduler selects the next process.",
+                (),
+            ),
+        ),
     )
     turn = TurnInput(
-        uuid.uuid4(), uuid.uuid4(), owner_id, "How does process scheduling work?",
-        (uuid.uuid4(),), ((str(uuid.uuid4()), {}),), (), 1,
+        uuid.uuid4(),
+        uuid.uuid4(),
+        owner_id,
+        "How does process scheduling work?",
+        (uuid.uuid4(),),
+        ((str(uuid.uuid4()), {}),),
+        (),
+        1,
     )
     calls = {}
 
@@ -43,11 +86,17 @@ def test_embedding_outage_uses_keyword_fallback_and_saves_answer(monkeypatch):
         def __init__(self, *_args, **_kwargs):
             pass
 
+        async def generate_chat(self, *_args):
+            return '{"score": 0.9, "supported": true}'
+
     async def claim(*_args):
         return turn
 
-    async def missing_embeddings(*_args, **_kwargs):
-        raise EmbeddingFailure("embedding_daily_quota_exhausted")
+    async def cached_embeddings(*_args, model, dimensions):
+        if backend == "cloud":
+            raise EmbeddingFailure("embedding_daily_quota_exhausted")
+        assert (model, dimensions) == ("ollama:nomic-embed-text", 2)
+        return [[1.0, 0.0]]
 
     async def generate(_question, clips, _provider, _history):
         calls["clips"] = clips
@@ -63,18 +112,37 @@ def test_embedding_outage_uses_keyword_fallback_and_saves_answer(monkeypatch):
     async def is_answered(_turn):
         return True
 
+    async def no_sources(*_args):
+        return []
+
+    monkeypatch.setattr("podflow.chat.turns.load_sources", no_sources)
     monkeypatch.setattr("podflow.chat.turns._claim_turn", claim)
     monkeypatch.setattr("podflow.chat.turns._clips", lambda _turn: [clip])
-    monkeypatch.setattr("podflow.chat.turns.get_settings", lambda: SimpleNamespace(
-        gemini_api_key=SecretStr("gemini"), gemini_embedding_model_id="gemini-embedding-001",
-        gemini_embedding_dimensions=2, groq_api_key=SecretStr("groq"),
-        knowledge_model_id="openai/gpt-oss-20b", knowledge_generation_timeout_seconds=10,
-    ))
-    monkeypatch.setattr("podflow.chat.turns.GeminiEmbedder", FakeEmbedder)
     monkeypatch.setattr(
-        "podflow.chat.turns.get_or_create_clip_embeddings", missing_embeddings
+        "podflow.chat.turns.get_settings",
+        lambda: SimpleNamespace(
+            ai_backend=backend,
+            ollama_port=11434,
+            ollama_model_id="qwen3:1.7b",
+            ollama_context_tokens=4096,
+            ollama_embedding_model_id="nomic-embed-text",
+            ollama_embedding_dimensions=2,
+            gemini_api_key=SecretStr("gemini"),
+            gemini_embedding_model_id="gemini-embedding-001",
+            gemini_embedding_dimensions=2,
+            groq_api_key=SecretStr("groq") if backend == "cloud" else None,
+            knowledge_model_id="openai/gpt-oss-20b",
+            knowledge_generation_timeout_seconds=10,
+            chat_evidence_threshold=0.7,
+        ),
     )
-    monkeypatch.setattr("podflow.chat.turns.GroqProvider", FakeGroqProvider)
+    if backend == "ollama":
+        monkeypatch.setattr("podflow.chat.turns.OllamaEmbedder", FakeEmbedder)
+        monkeypatch.setattr("podflow.chat.turns.OllamaProvider", FakeGroqProvider)
+    else:
+        monkeypatch.setattr("podflow.chat.turns.GeminiEmbedder", FakeEmbedder)
+        monkeypatch.setattr("podflow.chat.turns.GroqProvider", FakeGroqProvider)
+    monkeypatch.setattr("podflow.chat.turns.get_or_create_clip_embeddings", cached_embeddings)
     monkeypatch.setattr("podflow.chat.turns.generate_chat_answer", generate)
     monkeypatch.setattr("podflow.chat.turns._finish_success", finish)
     monkeypatch.setattr("podflow.chat.turns._finish_failure", fail)
@@ -84,18 +152,29 @@ def test_embedding_outage_uses_keyword_fallback_and_saves_answer(monkeypatch):
 
     assert [item.id for item in calls["clips"]] == [clip.id]
     assert calls["answer"].content == "The scheduler selects a process."
-    assert calls["retrieval_mode"] == "keyword_fallback"
+    assert calls["retrieval_mode"] == ("keyword_fallback" if backend == "cloud" else "hybrid")
 
 
 def test_missing_embedding_key_uses_keyword_fallback(monkeypatch):
     owner_id = uuid.uuid4()
     clip = EvidenceClip(
-        "version:0", "version", "Operating Systems", "finding", None,
-        "Process scheduling selects the next process to run.", (),
+        "version:0",
+        "version",
+        "Operating Systems",
+        "finding",
+        None,
+        "Process scheduling selects the next process to run.",
+        (),
     )
     turn = TurnInput(
-        uuid.uuid4(), uuid.uuid4(), owner_id, "How does process scheduling work?",
-        (uuid.uuid4(),), ((str(uuid.uuid4()), {}),), (), 1,
+        uuid.uuid4(),
+        uuid.uuid4(),
+        owner_id,
+        "How does process scheduling work?",
+        (uuid.uuid4(),),
+        ((str(uuid.uuid4()), {}),),
+        (),
+        1,
     )
     modes = []
 
@@ -115,13 +194,25 @@ def test_missing_embedding_key_uses_keyword_fallback(monkeypatch):
     async def is_answered(_turn):
         return True
 
+    async def no_sources(*_args):
+        return []
+
+    monkeypatch.setattr("podflow.chat.turns.load_sources", no_sources)
     monkeypatch.setattr("podflow.chat.turns._claim_turn", claim)
     monkeypatch.setattr("podflow.chat.turns._clips", lambda _turn: [clip])
-    monkeypatch.setattr("podflow.chat.turns.get_settings", lambda: SimpleNamespace(
-        gemini_api_key=None, gemini_embedding_model_id="gemini-embedding-001",
-        gemini_embedding_dimensions=2, groq_api_key=SecretStr("groq"),
-        knowledge_model_id="openai/gpt-oss-20b", knowledge_generation_timeout_seconds=10,
-    ))
+    monkeypatch.setattr(
+        "podflow.chat.turns.get_settings",
+        lambda: SimpleNamespace(
+            ai_backend="cloud",
+            gemini_api_key=None,
+            gemini_embedding_model_id="gemini-embedding-001",
+            gemini_embedding_dimensions=2,
+            groq_api_key=SecretStr("groq"),
+            knowledge_model_id="openai/gpt-oss-20b",
+            knowledge_generation_timeout_seconds=10,
+            chat_evidence_threshold=0.7,
+        ),
+    )
     monkeypatch.setattr("podflow.chat.turns.GroqProvider", lambda *_args, **_kwargs: object())
     monkeypatch.setattr("podflow.chat.turns.generate_chat_answer", generate)
     monkeypatch.setattr("podflow.chat.turns._finish_success", finish)
@@ -136,12 +227,23 @@ def test_missing_embedding_key_uses_keyword_fallback(monkeypatch):
 def test_unrelated_keyword_clip_is_not_sent_to_answer_generation(monkeypatch):
     owner_id = uuid.uuid4()
     unrelated = EvidenceClip(
-        "water", "version", "Water", "finding", None,
-        "The water is blue and calm.", (),
+        "water",
+        "version",
+        "Water",
+        "finding",
+        None,
+        "The water is blue and calm.",
+        (),
     )
     turn = TurnInput(
-        uuid.uuid4(), uuid.uuid4(), owner_id, "What is the ocean temperature?",
-        (uuid.uuid4(),), ((str(uuid.uuid4()), {}),), (), 1,
+        uuid.uuid4(),
+        uuid.uuid4(),
+        owner_id,
+        "What is the ocean temperature?",
+        (uuid.uuid4(),),
+        ((str(uuid.uuid4()), {}),),
+        (),
+        1,
     )
     saved = {}
 
@@ -162,13 +264,25 @@ def test_unrelated_keyword_clip_is_not_sent_to_answer_generation(monkeypatch):
     async def is_answered(_turn):
         return True
 
+    async def no_sources(*_args):
+        return []
+
+    monkeypatch.setattr("podflow.chat.turns.load_sources", no_sources)
     monkeypatch.setattr("podflow.chat.turns._claim_turn", claim)
     monkeypatch.setattr("podflow.chat.turns._clips", lambda _turn: [unrelated])
-    monkeypatch.setattr("podflow.chat.turns.get_settings", lambda: SimpleNamespace(
-        gemini_api_key=None, gemini_embedding_model_id="gemini-embedding-001",
-        gemini_embedding_dimensions=2, groq_api_key=SecretStr("groq"),
-        knowledge_model_id="openai/gpt-oss-20b", knowledge_generation_timeout_seconds=10,
-    ))
+    monkeypatch.setattr(
+        "podflow.chat.turns.get_settings",
+        lambda: SimpleNamespace(
+            ai_backend="cloud",
+            gemini_api_key=None,
+            gemini_embedding_model_id="gemini-embedding-001",
+            gemini_embedding_dimensions=2,
+            groq_api_key=SecretStr("groq"),
+            knowledge_model_id="openai/gpt-oss-20b",
+            knowledge_generation_timeout_seconds=10,
+            chat_evidence_threshold=0.7,
+        ),
+    )
     monkeypatch.setattr(
         "podflow.chat.turns.GroqProvider", lambda *_args, **_kwargs: ProviderMustNotBeCalled()
     )
@@ -184,10 +298,10 @@ def test_unrelated_keyword_clip_is_not_sent_to_answer_generation(monkeypatch):
 
 
 def test_turn_lease_covers_bounded_retrieval_and_generation_stages():
-    # Cache fill and query embedding each have a 75s bound, then generation has 75s.
+    # Retrieval has a shared budget, followed by generation.
     attempt_budget = MAX_RETRIEVAL_SECONDS + MAX_GENERATION_SECONDS
 
-    assert MAX_RETRIEVAL_SECONDS == MAX_EMBEDDING_SECONDS * 2 == 150
-    assert attempt_budget == 225
+    assert MAX_RETRIEVAL_SECONDS == MAX_EMBEDDING_SECONDS * 4 == 300
+    assert attempt_budget == 375
     assert attempt_budget > 120  # The previous two-minute lease could expire mid-attempt.
     assert TURN_LEASE.total_seconds() >= attempt_budget + 30

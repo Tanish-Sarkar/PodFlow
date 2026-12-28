@@ -12,6 +12,8 @@ from podflow.extraction.passages import group_evidence_passages
 from podflow.knowledge.generation import (
     GenerationLimitExceeded,
     generate_artifact_content,
+    generate_batched_artifact,
+    plan_artifact_batches,
 )
 from podflow.knowledge.provider import GroqProvider, ProviderFailure
 from podflow.knowledge.validation import SourceSnapshot
@@ -37,7 +39,9 @@ class FakeProvider:
         self.result = result
         self.prompts = None
 
-    async def generate(self, system_prompt: str, user_prompt: str) -> str:
+    async def generate(
+        self, system_prompt: str, user_prompt: str, *, passage_ids: list[str]
+    ) -> str:
         self.prompts = (system_prompt, user_prompt)
         return self.result
 
@@ -77,6 +81,39 @@ def test_input_limit_is_rejected_before_provider_call():
     with pytest.raises(GenerationLimitExceeded, match="input_size_limit"):
         asyncio.run(generate_artifact_content([source], provider))
     assert provider.prompts is None
+
+
+def test_local_batches_keep_both_sources_and_cite_their_original_versions():
+    sources = [make_source(("Café policy describes exploration. " * 100).strip()),
+               make_source(("The reward function measures progress. " * 95).strip())]
+    batches = plan_artifact_batches(sources, local_context=4096)
+
+    class BatchProvider(FakeProvider):
+        async def generate(
+            self, system_prompt: str, user_prompt: str, *, passage_ids: list[str]
+        ) -> str:
+            assert len(user_prompt.encode()) <= 6144
+            if str(sources[1].resource_version_id) in user_prompt:
+                return "{}"
+            return generated_json(passage_ids[0])
+
+    artifact = asyncio.run(generate_batched_artifact(batches, BatchProvider(""), batch_timeout=5))
+    version_ids = {source.resource_version_id for source in sources}
+    assert len(batches) > 1
+    assert len(artifact.sections) == len(batches)
+    cited_versions = {
+        ref.resource_version_id for section in artifact.sections for ref in section.references
+    }
+    assert cited_versions == version_ids
+    assert any(section.heading.startswith("Source excerpts") for section in artifact.sections)
+    assert {uuid.UUID(source["resource_version_id"]) for source in artifact.sources} == version_ids
+    for source in sources:
+        pieces = [
+            passage.text for batch in batches for partial in batch
+            if partial.resource_version_id == source.resource_version_id
+            for passage in partial.passages
+        ]
+        assert " ".join(pieces) == source.extracted_text
 
 
 def test_output_byte_limit_is_enforced():

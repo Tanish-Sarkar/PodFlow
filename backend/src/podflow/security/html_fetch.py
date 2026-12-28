@@ -1,12 +1,15 @@
 """Fetch a single public HTML page with bounded, pinned connections."""
 
 import asyncio
+import logging
 import ssl
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import h11
 
+from podflow.core.event_log import event as log_event
+from podflow.core.event_log import step, url_fields
 from podflow.security.resource_probe import ProbeFailure, _parse_probe_target, _public_addresses
 
 MAX_HTML_BYTES = 2 * 1024 * 1024
@@ -89,6 +92,8 @@ async def _request(url: str):
             event = await _read_event(reader, connection)
             if not isinstance(event, h11.Response):
                 raise FetchFailure("invalid_response")
+            log_event("source.fetch.response", level=logging.DEBUG, status_code=event.status_code,
+                      **url_fields(url))
             headers: dict[bytes, list[bytes]] = {}
             for name, value in event.headers:
                 headers.setdefault(name.lower(), []).append(value)
@@ -151,7 +156,16 @@ async def fetch_html(url: str) -> FetchedHtml:
             current = url
             for redirects in range(MAX_REDIRECTS + 1):
                 parts, _, _, _ = _target(current)
-                status, location, body = await _request(current)
+                with step(
+                    "source.fetch", level=logging.INFO, method="GET", hop=redirects,
+                    **url_fields(current),
+                ) as fields:
+                    try:
+                        status, location, body = await _request(current)
+                    except FetchFailure as exc:
+                        fields["failure_code"] = exc.code
+                        raise
+                    fields.update(status_code=status, response_bytes=len(body))
                 if status == 200:
                     return FetchedHtml(urlunsplit(parts._replace(fragment="")), body)
                 if redirects == MAX_REDIRECTS:

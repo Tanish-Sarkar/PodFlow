@@ -1,5 +1,6 @@
 """Owner-scoped exports for immutable knowledge artifact versions."""
 
+import logging
 import uuid
 from urllib.parse import quote
 
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from podflow.api.dependencies.auth import get_current_user, get_verified_subject
 from podflow.core.config import get_settings
+from podflow.core.event_log import event, failure, step
 from podflow.knowledge.document import build_document
 from podflow.knowledge.docx_export import render_docx
 from podflow.knowledge.markdown_export import render_markdown
@@ -59,9 +61,15 @@ async def export_artifact_pdf(
             db, owner_id, artifact_id, version_id, format_name="PDF"
         )
     try:
-        word_bytes = render_docx(build_document(content, str(version_id)))
-        pdf_bytes = await convert_docx_to_pdf(word_bytes, get_settings().gotenberg_url)
+        with step("artifact.export.pdf", level=logging.INFO, artifact_version_id=version_id,
+                  provider="gotenberg") as fields:
+            word_bytes = render_docx(build_document(content, str(version_id)))
+            fields["input_bytes"] = len(word_bytes)
+            pdf_bytes = await convert_docx_to_pdf(word_bytes, get_settings().gotenberg_url)
+            fields["output_bytes"] = len(pdf_bytes)
     except PdfConversionError as exc:
+        failure("artifact.export.failed", exc,
+                artifact_version_id=version_id, failure_code=exc.code)
         raise HTTPException(503, exc.code, headers={"Cache-Control": "private, no-store"}) from None
     filename = quote(f"{content.title[:80]}-v{version_number}.pdf", safe="")
     return Response(content=pdf_bytes, media_type="application/pdf", headers={
@@ -83,8 +91,11 @@ async def export_artifact_docx(
         db, user.auth_user_id, artifact_id, version_id, format_name="Word"
     )
     filename = quote(f"{content.title[:80]}-v{version_number}.docx", safe="")
+    docx = render_docx(build_document(content, str(version_id)))
+    event("artifact.export.rendered", artifact_version_id=version_id, format="docx",
+          output_bytes=len(docx))
     return Response(
-        content=render_docx(build_document(content, str(version_id))),
+        content=docx,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Cache-Control": "private, no-store", "Content-Disposition": (
             f"attachment; filename=knowledge-artifact.docx; filename*=UTF-8''{filename}"
@@ -103,8 +114,11 @@ async def export_artifact_markdown(
         db, user.auth_user_id, artifact_id, version_id, format_name="Markdown"
     )
     filename = f"{content.title[:80]}-v{version_number}.md"
+    markdown = render_markdown(content)
+    event("artifact.export.rendered", artifact_version_id=version_id, format="markdown",
+          output_chars=len(markdown))
     return Response(
-        content=render_markdown(content),
+        content=markdown,
         media_type="text/markdown; charset=utf-8",
         headers={
             "Cache-Control": "private, no-store",

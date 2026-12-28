@@ -13,10 +13,18 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from podflow.core.config import get_settings
-from podflow.knowledge.generation import GenerationLimitExceeded, generate_artifact_content
+from podflow.core.config import Settings, get_settings
+from podflow.core.event_log import event, failure, step
+from podflow.knowledge.generation import (
+    GenerationLimitExceeded,
+    generate_artifact_content,
+    generate_batched_artifact,
+    plan_artifact_batches,
+    snapshots_from_versions,
+)
 from podflow.knowledge.provider import GroqProvider, ProviderFailure
 from podflow.knowledge.validation import InvalidGeneratedArtifact, SourceSnapshot
+from podflow.ollama import OllamaProvider
 from podflow.persistence.db.models.knowledge import (
     ArtifactVersion,
     ArtifactVersionSource,
@@ -29,8 +37,22 @@ from podflow.persistence.db.models.knowledge import (
 from podflow.persistence.db.session import owner_transaction
 
 
+def _model_metadata(settings: Settings) -> dict[str, str]:
+    if settings.ai_backend == "ollama":
+        return {"provider": "ollama", "model": settings.ollama_model_id}
+    return {"provider": "groq", "model": settings.knowledge_model_id}
+
+
+LOCAL_ARTIFACT_TIMEOUT_SECONDS = 600
+
+
 def _run_lease() -> timedelta:
-    return timedelta(seconds=max(60, get_settings().knowledge_generation_timeout_seconds + 10))
+    settings = get_settings()
+    timeout = (
+        LOCAL_ARTIFACT_TIMEOUT_SECONDS if settings.ai_backend == "ollama"
+        else settings.knowledge_generation_timeout_seconds
+    )
+    return timedelta(seconds=max(60, timeout + 15))
 
 
 class KnowledgeRunError(ValueError):
@@ -107,9 +129,12 @@ async def _existing_reservation(
         return RunReservation(run.id, run.status, False, _attempt(run))
 
     next_attempt = _attempt(run) + 1
-    model_metadata = dict(run.model_metadata)
-    model_metadata["attempt"] = next_attempt
-    run.model_metadata = model_metadata
+    settings = get_settings()
+    run.model_metadata = {
+        **run.model_metadata,
+        **_model_metadata(settings),
+        "attempt": next_attempt,
+    }
     run.status = "running"
     run.started_at = now
     run.finished_at = None
@@ -163,8 +188,6 @@ async def _read_pinned_sources(
     )).all()
     if not records:
         raise KnowledgeRunError("source_version_not_found", 404)
-    from podflow.knowledge.generation import snapshots_from_versions
-
     try:
         return snapshots_from_versions(list(records))
     except GenerationLimitExceeded as exc:
@@ -185,15 +208,14 @@ async def _reserve_new_run(
         return existing
 
     sources = await _owned_sources(db, owner_id, resource_ids)
-    from podflow.knowledge.generation import snapshots_from_versions
-
+    settings = get_settings()
+    local_context = settings.ollama_context_tokens if settings.ai_backend == "ollama" else None
     try:
-        snapshots_from_versions(sources)
+        plan_artifact_batches(snapshots_from_versions(sources), local_context=local_context)
     except GenerationLimitExceeded as exc:
         raise KnowledgeRunError(exc.code, 413) from None
 
-    settings = get_settings()
-    if settings.groq_api_key is None:
+    if settings.ai_backend == "cloud" and settings.groq_api_key is None:
         raise KnowledgeRunError("provider_not_configured", 503)
     now = await _now(db)
     run_id = uuid.uuid4()
@@ -206,8 +228,7 @@ async def _reserve_new_run(
             started_at=now,
             lease_expires_at=now + _run_lease(),
             model_metadata={
-                "provider": "groq",
-                "model": settings.knowledge_model_id,
+                **_model_metadata(settings),
                 "schema_version": "1.0",
                 "attempt": 1,
             },
@@ -337,39 +358,68 @@ async def execute_knowledge_run(owner_id: uuid.UUID, reservation: RunReservation
     """Generate from pinned inputs and publish all success records atomically."""
     if not reservation.started:
         return reservation
+    trace = {"run_id": reservation.run_id, "attempt": reservation.attempt}
     try:
-        async with owner_transaction(owner_id) as db:
-            sources = await _read_pinned_sources(db, owner_id, reservation.run_id)
+        with step("knowledge.sources.load", **trace) as fields:
+            async with owner_transaction(owner_id) as db:
+                sources = await _read_pinned_sources(db, owner_id, reservation.run_id)
+            fields["source_version_ids"] = [source.resource_version_id for source in sources]
         settings = get_settings()
-        if settings.groq_api_key is None:
+        event("knowledge.run.started", **_model_metadata(settings), **trace)
+        batches = [sources]
+        if settings.ai_backend == "ollama":
+            batches = plan_artifact_batches(sources, local_context=settings.ollama_context_tokens)
+            provider = OllamaProvider(
+                settings.ollama_port,
+                settings.ollama_model_id,
+                settings.ollama_context_tokens,
+                timeout_seconds=settings.knowledge_generation_timeout_seconds - 5,
+                compact_artifact=len(batches) > 1,
+            )
+        elif settings.groq_api_key is None:
             raise KnowledgeRunError("provider_not_configured", 503)
-        provider = GroqProvider(
-            settings.groq_api_key,
-            settings.knowledge_model_id,
-            timeout_seconds=settings.knowledge_generation_timeout_seconds - 5,
-        )
-        content_model = await asyncio.wait_for(
-            generate_artifact_content(sources, provider),
-            timeout=settings.knowledge_generation_timeout_seconds,
-        )
+        else:
+            provider = GroqProvider(
+                settings.groq_api_key,
+                settings.knowledge_model_id,
+                timeout_seconds=settings.knowledge_generation_timeout_seconds - 5,
+            )
+        if len(batches) > 1:
+            content_model = await asyncio.wait_for(
+                generate_batched_artifact(
+                    batches, provider, batch_timeout=settings.knowledge_generation_timeout_seconds
+                ),
+                timeout=LOCAL_ARTIFACT_TIMEOUT_SECONDS,
+            )
+        else:
+            content_model = await asyncio.wait_for(
+                generate_artifact_content(batches[0], provider),
+                timeout=settings.knowledge_generation_timeout_seconds,
+            )
         content = content_model.model_dump(mode="json")
-        return await _publish(
+        published = await _publish(
             owner_id, reservation.run_id, reservation.attempt, sources, content
         )
-    except KnowledgeRunError:
+        event("knowledge.run.published", artifact_id=published.artifact_id,
+              artifact_version_id=published.artifact_version_id, **trace)
+        return published
+    except KnowledgeRunError as exc:
+        failure("knowledge.run.failed", exc, failure_code=exc.code, **trace)
         await _mark_failed(owner_id, reservation.run_id, reservation.attempt, "run_failed")
         raise
-    except GenerationLimitExceeded as exc:
+    except (GenerationLimitExceeded, ProviderFailure) as exc:
         code = exc.code
-    except ProviderFailure as exc:
-        code = exc.code
-    except InvalidGeneratedArtifact:
+        failure("knowledge.run.failed", exc, failure_code=code, **trace)
+    except InvalidGeneratedArtifact as exc:
         code = "invalid_model_output"
-    except TimeoutError:
+        failure("knowledge.run.failed", exc, failure_code=code, **trace)
+    except TimeoutError as exc:
         code = "generation_timeout"
-    except Exception:
+        failure("knowledge.run.failed", exc, failure_code=code, **trace)
+    except Exception as exc:
         # Provider/body/database internals can contain sensitive values; persist only a safe code.
         code = "generation_failed"
+        failure("knowledge.run.failed", exc, failure_code=code, **trace)
     await _mark_failed(owner_id, reservation.run_id, reservation.attempt, code)
     return RunReservation(
         reservation.run_id,

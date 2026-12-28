@@ -1,4 +1,4 @@
-"""Persist Gemini vectors for immutable, owner-scoped artifact evidence clips."""
+"""Persist vectors for immutable, owner-scoped artifact evidence clips."""
 
 import hashlib
 import logging
@@ -13,10 +13,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from podflow.chat.embeddings import MAX_BATCH_SIZE
 from podflow.chat.evidence import EvidenceClip
 from podflow.chat.retrieval import Embedder
+from podflow.core.event_log import event, failure, step
 from podflow.persistence.db.models.knowledge import ArtifactEvidenceEmbedding
 from podflow.persistence.db.session import owner_transaction
-
-logger = logging.getLogger(__name__)
 
 
 def _hash_text(text: str) -> str:
@@ -75,9 +74,12 @@ async def get_or_create_clip_embeddings(
         else:
             missing.append(clip)
 
+    event("chat.embedding.cache_lookup", level=logging.DEBUG, model=model, dimensions=dimensions,
+          hits=len(vectors), misses=len(missing))
     for start in range(0, len(missing), MAX_BATCH_SIZE):
         batch = missing[start : start + MAX_BATCH_SIZE]
-        new_vectors = await embedder.embed_documents([clip.text for clip in batch])
+        with step("chat.embedding.documents", model=model, batch_size=len(batch)):
+            new_vectors = await embedder.embed_documents([clip.text for clip in batch])
         if len(new_vectors) != len(batch):
             raise ValueError("embedding provider returned an unexpected vector count")
         vectors.update({clip.id: vector for clip, vector in zip(batch, new_vectors, strict=True)})
@@ -132,6 +134,6 @@ async def _store_embeddings(
     try:
         async with owner_transaction(owner_id) as db:
             await db.execute(statement)
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         # A cache write is an optimization; the vectors for this turn are still valid.
-        logger.warning("Artifact evidence embedding cache write failed; using computed vectors")
+        failure("chat.embedding.cache_write_failed", exc, model=model, batch_size=len(clips))

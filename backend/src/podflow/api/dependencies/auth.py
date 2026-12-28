@@ -1,3 +1,4 @@
+import logging
 import uuid
 from functools import lru_cache
 from typing import Annotated
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from podflow.core.config import Settings, get_settings
+from podflow.core.event_log import event, failure, trace_actor
 from podflow.persistence.db.models.user import UserProfile
 from podflow.persistence.db.session import get_db, set_rls_user
 
@@ -138,16 +140,30 @@ async def get_verified_subject(
     settings: Settings = Depends(get_settings),
 ) -> uuid.UUID:
     """Verify the caller without opening a database transaction."""
-    credentials = require_credentials(credentials)
-    payload = await run_in_threadpool(verify_jwt, credentials.credentials, settings)
+    user_id, _ = await _verify_request(credentials, settings)
+    return user_id
+
+
+async def _verify_request(
+    credentials: HTTPAuthorizationCredentials | None, settings: Settings,
+) -> tuple[uuid.UUID, dict]:
     try:
-        return uuid.UUID(payload["sub"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token payload",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+        credentials = require_credentials(credentials)
+        payload = await run_in_threadpool(verify_jwt, credentials.credentials, settings)
+        try:
+            user_id = uuid.UUID(payload["sub"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token payload",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
+    except HTTPException as exc:
+        failure("auth.session.rejected", exc, status_code=exc.status_code)
+        raise
+    trace_actor(user_id)
+    event("auth.session.verified")
+    return user_id, payload
 
 
 async def get_current_user(
@@ -158,18 +174,7 @@ async def get_current_user(
     """
     Validates the Supabase JWT and returns the corresponding UserProfile.
     """
-    credentials = require_credentials(credentials)
-    payload = await run_in_threadpool(verify_jwt, credentials.credentials, settings)
-
-    try:
-        auth_user_id = uuid.UUID(payload["sub"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token payload",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
-
+    auth_user_id, payload = await _verify_request(credentials, settings)
     await set_rls_user(db, auth_user_id)
     user_metadata = payload.get("user_metadata") or {}
     display_name = user_metadata.get("full_name") or user_metadata.get("name")
@@ -185,5 +190,6 @@ async def get_current_user(
     )
     result = await db.execute(select(UserProfile).where(UserProfile.auth_user_id == auth_user_id))
     user = result.scalar_one()
+    event("auth.profile.loaded", level=logging.DEBUG)
 
     return user

@@ -31,6 +31,24 @@ def run_sync(coroutine):
     return asyncio.run(coroutine)
 
 
+@pytest.mark.parametrize("found", [True, False])
+def test_delete_artifact_is_scoped_to_the_owner(found):
+    artifact_id = uuid.uuid4()
+    owner_id = uuid.uuid4()
+    db = FakeSession([FakeResult(scalar=artifact_id if found else None)])
+    user = SimpleNamespace(auth_user_id=owner_id)
+    if found:
+        run_sync(workflows.delete_artifact(artifact_id, user, db))
+    else:
+        with pytest.raises(HTTPException) as error:
+            run_sync(workflows.delete_artifact(artifact_id, user, db))
+        assert error.value.status_code == 404
+    statement = db.statements[0]
+    params = statement.compile().params
+    assert artifact_id in params.values()
+    assert owner_id in params.values()
+
+
 class UploadRequest:
     headers = {"authorization": "Bearer test-token"}
 

@@ -117,7 +117,12 @@ def group_evidence_passages(
         tables, consumed = _docx_table_passages(extracted_text, source_locators)
         units.extend(tables)
 
-    for start, end in _paragraph_ranges(extracted_text):
+    text_blocks = [
+        (locator["start"], locator["end"])
+        for locator in source_locators if locator.get("kind") == "text_block"
+    ]
+    ranges = text_blocks or _paragraph_ranges(extracted_text)
+    for start, end in ranges:
         supporting = _locators_for_range(source_locators, start, end)
         if has_line_locators and not source_locators:
             supporting = ({
