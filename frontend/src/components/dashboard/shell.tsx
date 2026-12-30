@@ -13,6 +13,7 @@ import {
   SignOutIcon,
   MenuIcon,
   CloseIcon,
+  ArticleIcon,
 } from "./icons";
 import { cn } from "@/lib/utils";
 import { ThemePreferenceControl } from "@/components/theme-provider";
@@ -32,6 +33,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/dashboard#add-resources-heading", label: "Sources", Icon: LinkIcon, section: "add-resources-heading" },
   { href: "/dashboard/artifacts", label: "Artifacts", Icon: KnowledgeIcon },
   { href: "/dashboard/chat", label: "Chat", Icon: ChatIcon },
+  { href: "/dashboard/evaluation", label: "Evaluation", Icon: ArticleIcon },
 ];
 
 // ---------------------------------------------------------------------------

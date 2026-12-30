@@ -79,6 +79,13 @@ const nextConfig: NextConfig = {
     ];
     return [
       ...(isProduction ? [{ source: "/(.*)", headers: securityHeaders }] : []),
+      ...(isProduction ? [{
+        source: "/evaluation-report/index.html",
+        headers: [
+          { key: "Content-Security-Policy", value: contentSecurityPolicy.replace("frame-ancestors 'none'", "frame-ancestors 'self'") },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        ],
+      }] : []),
       { source: "/shared", headers: privateShareHeaders },
     ];
   },

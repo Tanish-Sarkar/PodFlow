@@ -1,0 +1,930 @@
+{
+  "dataset_id": "podflow-rl-environments-v1",
+  "usage": "For each case, attach only the specified sources via artifact versions. Send only the question to PodFlow. Compare the response for correctness and scoped abstention, and verify citations resolve to supporting original evidence. Source locators are human-readable, not PodFlow citation IDs. When several evidence entries name the same source, cite the sections needed to support the claims. Use fresh chats for standalone cases. Freeze the extracted version IDs before reporting scores.",
+  "sources": [
+    {
+      "id": "guide",
+      "title": "The ultimate guide to RL environments: building and scaling them in the LLM era",
+      "url": "https://adithyask-rl-environments-guide.hf.space/",
+      "provenance": "Existing artifact source, identified by the matching Qwen passage and confirmed by the user as the Hugging Face guide. Exact saved version remains unverified.",
+      "local_snapshot": {
+        "fetch_url": "https://adithyask-rl-environments-guide.hf.space/",
+        "extracted_text_sha256": "b34c3b8e31ca21718ff4ccb2eabd21399d5a831a8cd9dbde0b6fdc5f7148eb94",
+        "model_input_sha256": "5a689d7d17fde0923041a2480c73d17bb1e0678bdf4934468673a9598a501f50",
+        "excerpt_selection": [
+          "Qwen team",
+          "What is an RL environment in the LLM age?",
+          "How an RL training system fits together"
+        ]
+      }
+    },
+    {
+      "id": "gym",
+      "title": "Basic Usage — Gymnasium Documentation",
+      "url": "https://gymnasium.farama.org/main/introduction/basic_usage/",
+      "provenance": "Additional web resource",
+      "local_snapshot": {
+        "fetch_url": "https://gymnasium.farama.org/main/introduction/basic_usage/",
+        "extracted_text_sha256": "06023fadfa716b33ac07fba5ca91bba777179b727f89b6337328502c150fd94d",
+        "model_input_sha256": "1f63ddc8b2730754ad917920e5f3ca1fb997a4f23287a3bd309bb677037deffb",
+        "excerpt_selection": [
+          "Understanding the Agent-Environment Loop",
+          "Your First RL Program",
+          "Reproducibility and seeding"
+        ]
+      }
+    },
+    {
+      "id": "arena",
+      "title": "WebArena: A Realistic Web Environment for Building Autonomous Agents",
+      "url": "https://arxiv.org/abs/2307.13854",
+      "provenance": "Additional web resource",
+      "local_snapshot": {
+        "fetch_url": "https://arxiv.org/html/2307.13854",
+        "extracted_text_sha256": "93f7bea4a0fb24b47b6f385b2a5d82229052d8d4c9d69572a04bddee1b513ef4",
+        "model_input_sha256": "cac05b4543c4948d21e3e42a613504e9a13d286f6c528848c3f1c85077af9853",
+        "excerpt_selection": [
+          "With advances",
+          "812 long-horizon",
+          "Evaluation Annotation"
+        ]
+      }
+    },
+    {
+      "id": "hub",
+      "title": "Environments Hub: A Community Hub To Scale RL To Open AGI",
+      "url": "https://www.primeintellect.ai/blog/environments",
+      "provenance": "Additional web resource",
+      "local_snapshot": {
+        "fetch_url": "https://www.primeintellect.ai/blog/environments",
+        "extracted_text_sha256": "203b13010fa004ae1e7e33cc3afdf73fd9ef9a4ff6da4fde3f1e5d3f551f725f",
+        "model_input_sha256": "f5c125dd4d1bc63c43e1af281dbb05fbe38dbd2c6827bddb40a53297edc6e0be",
+        "excerpt_selection": [
+          "Motivation",
+          "Developing and Sharing Environments",
+          "Sandboxes"
+        ]
+      }
+    },
+    {
+      "id": "curriculum",
+      "title": "A curriculum for post-training agents",
+      "url": "https://huggingface.co/blog/huggingface/train-agents",
+      "provenance": "Additional web resource",
+      "local_snapshot": {
+        "fetch_url": "https://huggingface.co/blog/huggingface/train-agents",
+        "extracted_text_sha256": "7a77fd1f75b4d627fe9959ab681c28b19e68dfdd1ae9f98e02c612cbf7f23f72",
+        "model_input_sha256": "7df785213e79f18b87497383b62215a0a1f0041e5d3a318b29bc103285d2cec6",
+        "excerpt_selection": [
+          "4. RL environments",
+          "5. Harnesses and scale"
+        ]
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "rl-001",
+      "type": "overview",
+      "scope": [
+        "guide"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What is there in the resource?",
+      "expected_answer": "The guide explains how RL environments for language models are built and scaled, and compares frameworks, reward design, and their place in the training loop.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "Introduction"
+        }
+      ]
+    },
+    {
+      "id": "rl-002",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What does the guide say drove most of Qwen3.5’s post-training improvement over Qwen3?",
+      "expected_answer": "The Qwen team attributed most of the improvement to scaling RL tasks and environments and increasing their difficulty and generality.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "Introduction"
+        }
+      ]
+    },
+    {
+      "id": "rl-003",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "How many framework implementations did the guide compare using the same environment?",
+      "expected_answer": "Six.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "Framework inventory"
+        }
+      ]
+    },
+    {
+      "id": "rl-004",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What are the five stages of an LLM RL training system in the guide?",
+      "expected_answer": "Tasks, harness, reward, rollout collector, and trainer.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "How an RL training system fits together"
+        }
+      ]
+    },
+    {
+      "id": "rl-005",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What two deployment patterns does the guide contrast for running environments?",
+      "expected_answer": "A separate HTTP server and running in-process within the training environment.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "Introduction"
+        }
+      ]
+    },
+    {
+      "id": "rl-006",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What does the rollout collector do?",
+      "expected_answer": "It gathers complete episodes for training.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "How an RL training system fits together"
+        }
+      ]
+    },
+    {
+      "id": "rl-007",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Name two points at which an environment might issue a reward, according to the guide.",
+      "expected_answer": "Examples include after a tool call and after verifying a completed episode. Per-step rubric scoring and external scoring are also described.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "Introduction"
+        }
+      ]
+    },
+    {
+      "id": "rl-008",
+      "type": "overview",
+      "scope": [
+        "gym"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What can I learn from the Gymnasium source?",
+      "expected_answer": "It introduces a basic agent–environment loop and shows how to reset, step, inspect spaces, apply wrappers, and seed an environment.",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Your First RL Program"
+        },
+        {
+          "source_id": "gym",
+          "section": "Action and observation spaces"
+        },
+        {
+          "source_id": "gym",
+          "section": "Modifying the environment"
+        },
+        {
+          "source_id": "gym",
+          "section": "Reproducibility and seeding"
+        }
+      ]
+    },
+    {
+      "id": "rl-009",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What should I call before the first Gymnasium step?",
+      "expected_answer": "Call env.reset().",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Common Issues for Beginners"
+        }
+      ]
+    },
+    {
+      "id": "rl-010",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What five values does Gymnasium's step return?",
+      "expected_answer": "Observation, reward, terminated, truncated, and info.",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Your First RL Program"
+        }
+      ]
+    },
+    {
+      "id": "rl-011",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "If a TimeLimit wrapper hits its step limit, which signal does it issue?",
+      "expected_answer": "It signals truncation.",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Modifying the environment"
+        }
+      ]
+    },
+    {
+      "id": "rl-012",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What else should I seed if I want reproducible samples from Gymnasium's action space?",
+      "expected_answer": "Seed the action space itself because it has its own random number generator.",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Reproducibility and seeding"
+        }
+      ]
+    },
+    {
+      "id": "rl-013",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "How do I access the base environment beneath Gymnasium wrappers?",
+      "expected_answer": "Use the unwrapped attribute.",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Modifying the environment"
+        }
+      ]
+    },
+    {
+      "id": "rl-014",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Which wrapper maps a policy's actions to the range expected by the environment?",
+      "expected_answer": "RescaleAction.",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Modifying the environment"
+        }
+      ]
+    },
+    {
+      "id": "rl-015",
+      "type": "overview",
+      "scope": [
+        "arena"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What is the WebArena paper about?",
+      "expected_answer": "It introduces a self-hosted web environment and realistic benchmark tasks for evaluating whether language-guided agents complete web tasks successfully.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "Abstract"
+        },
+        {
+          "source_id": "arena",
+          "section": "1 Introduction"
+        }
+      ]
+    },
+    {
+      "id": "rl-016",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What four website domains are included in WebArena?",
+      "expected_answer": "E-commerce, discussion forums, collaborative software development, and content management.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "Abstract"
+        }
+      ]
+    },
+    {
+      "id": "rl-017",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "How many benchmark tasks does the original WebArena paper introduce?",
+      "expected_answer": "812 tasks.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "1 Introduction"
+        }
+      ]
+    },
+    {
+      "id": "rl-018",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Why did WebArena's authors design it to run without live sites?",
+      "expected_answer": "To make evaluations reproducible despite issues such as content changes and configuration differences.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "2 WebArena"
+        }
+      ]
+    },
+    {
+      "id": "rl-019",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Which three observation formats can WebArena expose?",
+      "expected_answer": "Raw HTML/DOM, screenshot, and accessibility tree.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "2.3 Observation Space"
+        }
+      ]
+    },
+    {
+      "id": "rl-020",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What success rates did the original WebArena paper report for its best GPT-4 agent and humans?",
+      "expected_answer": "14.41% and 78.24%, respectively.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "Table 2"
+        }
+      ]
+    },
+    {
+      "id": "rl-021",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What does functional correctness mean in WebArena's evaluation?",
+      "expected_answer": "It checks whether the execution achieved the requested goal, allowing different action sequences to solve the task.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "1 Introduction"
+        }
+      ]
+    },
+    {
+      "id": "rl-022",
+      "type": "overview",
+      "scope": [
+        "hub"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What's covered in the Prime Intellect resource?",
+      "expected_answer": "It introduces an open hub for developing, sharing, evaluating, and training on RL environments and describes related tooling.",
+      "evidence": [
+        {
+          "source_id": "hub",
+          "section": "Features"
+        }
+      ]
+    },
+    {
+      "id": "rl-023",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What can users create and explore in the Environments Hub's Evals section?",
+      "expected_answer": "Evaluation reports for environments across different models.",
+      "evidence": [
+        {
+          "source_id": "hub",
+          "section": "Evals"
+        }
+      ]
+    },
+    {
+      "id": "rl-024",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Which trainer does the Environments Hub announcement name as having native support?",
+      "expected_answer": "prime-rl.",
+      "evidence": [
+        {
+          "source_id": "hub",
+          "section": "RL Training"
+        }
+      ]
+    },
+    {
+      "id": "rl-025",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What are the beta sandboxes intended to provide for Verifier environments?",
+      "expected_answer": "A secure place to execute code.",
+      "evidence": [
+        {
+          "source_id": "hub",
+          "section": "Sandboxes"
+        }
+      ]
+    },
+    {
+      "id": "rl-026",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Why did Prime Intellect argue for opening up access to RL environments?",
+      "expected_answer": "The announcement argues that expensive, closed environments can disadvantage open research and that shared tools and environments can broaden participation.",
+      "evidence": [
+        {
+          "source_id": "hub",
+          "section": "Motivation"
+        }
+      ]
+    },
+    {
+      "id": "rl-027",
+      "type": "overview",
+      "scope": [
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What does the curriculum say about training agents in environments and harnesses?",
+      "expected_answer": "Environments maintain state and provide feedback over multiple turns. The harness is used to run full agent episodes in the setting the model will use in practice.",
+      "evidence": [
+        {
+          "source_id": "curriculum",
+          "section": "4. RL environments"
+        },
+        {
+          "source_id": "curriculum",
+          "section": "5. Harnesses and scale"
+        }
+      ]
+    },
+    {
+      "id": "rl-028",
+      "type": "direct",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What example does the curriculum give for checking the final result of a coding task?",
+      "expected_answer": "Run the coding task's tests.",
+      "evidence": [
+        {
+          "source_id": "curriculum",
+          "section": "4. RL environments"
+        }
+      ]
+    },
+    {
+      "id": "rl-029",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Why can rollout generation become the slowest part of training in the curriculum's environment stage?",
+      "expected_answer": "Each episode is longer than a single answer and may span multiple tool interactions.",
+      "evidence": [
+        {
+          "source_id": "curriculum",
+          "section": "4. RL environments"
+        }
+      ]
+    },
+    {
+      "id": "rl-030",
+      "type": "detail",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "How does the curriculum keep generation and training from blocking each other on long episodes?",
+      "expected_answer": "It uses separate GPUs for generation and training and sends updated weights back to vLLM.",
+      "evidence": [
+        {
+          "source_id": "curriculum",
+          "section": "5. Harnesses and scale"
+        }
+      ]
+    },
+    {
+      "id": "rl-031",
+      "type": "synthesis",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What basic interaction pattern do Gymnasium and the Hugging Face RL guide share, and how does it differ for tool-using LLMs?",
+      "expected_answer": "In both, an agent acts and receives environment feedback. Gymnasium typically advances one simulation step per action; in the guide’s LLM example, the model makes tool calls and observes results across multiple turns.",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Understanding the Agent-Environment Loop"
+        },
+        {
+          "source_id": "guide",
+          "section": "What is an RL environment in the LLM age?"
+        }
+      ]
+    },
+    {
+      "id": "rl-032",
+      "type": "synthesis",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Where does Prime Intellect's trainer sit in the HF guide's five-stage pipeline, and what environment tooling does the announcement pair it with?",
+      "expected_answer": "Prime RL handles the trainer stage. The Hub supports environments compatible with that trainer and describes Verifier environments and sandboxes.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "How an RL training system fits together"
+        },
+        {
+          "source_id": "hub",
+          "section": "RL Training"
+        },
+        {
+          "source_id": "hub",
+          "section": "Sandboxes"
+        }
+      ]
+    },
+    {
+      "id": "rl-033",
+      "type": "synthesis",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Contrast one Gymnasium step with the end-to-end result WebArena uses to score a benchmark task.",
+      "expected_answer": "Gymnasium returns observation and reward plus episode signals for one action. WebArena's evaluation checks whether the completed task achieved the requested goal.",
+      "evidence": [
+        {
+          "source_id": "gym",
+          "section": "Your First RL Program"
+        },
+        {
+          "source_id": "arena",
+          "section": "1 Introduction"
+        }
+      ]
+    },
+    {
+      "id": "rl-034",
+      "type": "synthesis",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "What examples do WebArena and the agent curriculum give for checking that a task was actually completed?",
+      "expected_answer": "WebArena checks whether the run achieved the desired web outcome. The curriculum describes running tests to check the final result of a coding task.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "3.2 Evaluation Annotation"
+        },
+        {
+          "source_id": "curriculum",
+          "section": "4. RL environments"
+        }
+      ]
+    },
+    {
+      "id": "rl-035",
+      "type": "synthesis",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "answer_with_citations",
+      "question": "Where does the guide place rollout collection, and why does the curriculum care about the duration of rollouts?",
+      "expected_answer": "The collector gathers episodes before the trainer uses them to update the policy. Long multi-turn episodes can make generation a bottleneck, so the curriculum separates generation and training.",
+      "evidence": [
+        {
+          "source_id": "guide",
+          "section": "How an RL training system fits together"
+        },
+        {
+          "source_id": "curriculum",
+          "section": "4. RL environments"
+        },
+        {
+          "source_id": "curriculum",
+          "section": "5. Harnesses and scale"
+        }
+      ]
+    },
+    {
+      "id": "rl-036",
+      "type": "insufficient",
+      "scope": [
+        "arena",
+        "gym"
+      ],
+      "expected_behavior": "abstain",
+      "question": "What exact random seed did the WebArena paper use to produce the Gymnasium CartPole examples?",
+      "expected_answer": "The scoped evidence does not establish that WebArena produced those CartPole examples or used a seed for them.",
+      "evidence": []
+    },
+    {
+      "id": "rl-037",
+      "type": "insufficient",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "abstain",
+      "question": "What was the median time per rollout in seconds for the model used to generate the PodFlow artifact?",
+      "expected_answer": "The sources do not report runtime measurements for the specific PodFlow artifact.",
+      "evidence": []
+    },
+    {
+      "id": "rl-038",
+      "type": "insufficient",
+      "scope": [
+        "gym"
+      ],
+      "expected_behavior": "abstain",
+      "question": "What WebArena success rate does the Gymnasium Basic Usage page report?",
+      "expected_answer": "The scoped Gymnasium page does not report a WebArena success rate.",
+      "evidence": []
+    },
+    {
+      "id": "rl-039",
+      "type": "insufficient",
+      "scope": [
+        "guide",
+        "gym",
+        "arena",
+        "hub",
+        "curriculum"
+      ],
+      "expected_behavior": "abstain",
+      "question": "Which five models will rank highest on WebArena next year, and what will their scores be?",
+      "expected_answer": "The sources describe benchmark results and do not support future rankings and scores.",
+      "evidence": []
+    },
+    {
+      "id": "rl-040",
+      "type": "partial",
+      "scope": [
+        "arena"
+      ],
+      "expected_behavior": "answer_supported_part",
+      "question": "How many tasks are in the original WebArena benchmark, and what was the full electricity bill for running its experiments?",
+      "expected_answer": "The original benchmark has 812 tasks. The scoped evidence does not provide the electricity bill.",
+      "evidence": [
+        {
+          "source_id": "arena",
+          "section": "1 Introduction"
+        }
+      ]
+    }
+  ],
+  "generated_artifacts": [
+    {
+      "id": "agent-environment-loop",
+      "title": "From Gymnasium steps to LLM rollouts",
+      "file": "agent-environment-loop.md",
+      "source_ids": [
+        "gym",
+        "guide"
+      ],
+      "model": "Qwen3-VL-2B-Instruct-Q4_K_M",
+      "runtime": "llama.cpp",
+      "version": 1,
+      "sha256": "574af68e9275826a309f1487f6ac37aadccc056ae12fcb52aa758a9529815af7",
+      "review": "Edited for source fidelity after local Qwen generation."
+    },
+    {
+      "id": "web-agent-evaluation",
+      "title": "How to evaluate web agents",
+      "file": "web-agent-evaluation.md",
+      "source_ids": [
+        "arena",
+        "hub"
+      ],
+      "model": "Qwen3-VL-2B-Instruct-Q4_K_M",
+      "runtime": "llama.cpp",
+      "version": 1,
+      "sha256": "65de21b185c7f71235419588302b2ec1e835b7cfa7a66c9c53b1f750c143f8be",
+      "review": "Edited for source fidelity after local Qwen generation."
+    },
+    {
+      "id": "agent-post-training",
+      "title": "How RL environments fit into agent post-training",
+      "file": "agent-post-training.md",
+      "source_ids": [
+        "guide",
+        "curriculum",
+        "hub"
+      ],
+      "model": "Qwen3-VL-2B-Instruct-Q4_K_M",
+      "runtime": "llama.cpp",
+      "version": 1,
+      "sha256": "dadf670f4eaef79a3ae4ff01f17bd101077f23709981df1d0dd641db1b8813a9",
+      "review": "Edited for source fidelity after local Qwen generation."
+    }
+  ],
+  "artifact_scope_note": "These are locally generated Markdown briefs. They do not have PodFlow database IDs. For evaluation, map each case's scope to pinned original source versions and check the effective source set. Standalone and restricted cases cannot use a brief that includes additional sources. The golden questions and answers were not sent to the generation model."
+}
